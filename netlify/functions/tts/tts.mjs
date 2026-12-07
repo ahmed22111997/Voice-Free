@@ -37,7 +37,19 @@ function parseHeaders(text) {
   return h;
 }
 
+// The service needs the long voice name for some voices (as Edge and edge-tts send it):
+// "ar-EG-ShakirNeural" -> "Microsoft Server Speech Text to Speech Voice (ar-EG, ShakirNeural)"
+export function longVoiceName(voice) {
+  const m = /^([a-z]{2,})-([A-Z]{2,})-(.+Neural)$/.exec(voice);
+  if (!m) return voice;
+  let [, lang, region, name] = m;
+  const dash = name.indexOf('-');
+  if (dash !== -1) { region = `${region}-${name.slice(0, dash)}`; name = name.slice(dash + 1); }
+  return `Microsoft Server Speech Text to Speech Voice (${lang}-${region}, ${name})`;
+}
+
 export function synthesize({ text, voice, rate, pitch, volume }, timeoutMs = 9000) {
+  voice = longVoiceName(voice);
   return new Promise((resolve, reject) => {
     const url = `${WSS_URL}&ConnectionId=${randomUUID().replace(/-/g, '')}&Sec-MS-GEC=${secMsGec()}&Sec-MS-GEC-Version=2-${CHROMIUM_FULL_VERSION}`;
     const ws = new WebSocket(url, {
