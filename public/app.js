@@ -64,7 +64,7 @@
   let toastTimer;
   function toast(msg) {
     const el = $('toast'); el.textContent = msg; el.classList.remove('hidden');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.add('hidden'), 2500);
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.add("hidden"), msg.length > 60 ? 6000 : 2500);
   }
   function showError(msg) { const a = $('alert'); a.textContent = msg; a.classList.toggle('hidden', !msg); }
   const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -128,6 +128,7 @@
         if (!res.ok) throw new Error(j.detail || `HTTP ${res.status}`);
         const bin = atob(j.audio); const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        if (j.prosodyIgnored) state.prosodyIgnored = true;
         return { bytes, cues: j.cues || [] };
       } catch (e) {
         if (e.name === 'AbortError') throw e;
@@ -183,6 +184,7 @@
     }
     if (!chunks.length) throw new Error(T('textRequired'));
 
+    state.prosodyIgnored = false;
     const results = new Array(chunks.length);
     let next = 0, done = 0;
     opts.onProgress?.(0, chunks.length);
@@ -209,6 +211,7 @@
         t += r.bytes.length / BYTES_PER_SEC;
       }
     }
+    if (state.prosodyIgnored) toast(T('prosodyIgnored'));
     let blob = new Blob(parts, { type: 'audio/mpeg' });
     if (!opts.preview && $('formatSel').value === 'wav') blob = await toWav(blob);
     const srt = cues.map(([a, b, s], i) => `${i + 1}\n${ts(a, ',')} --> ${ts(b, ',')}\n${s}\n`).join('\n');

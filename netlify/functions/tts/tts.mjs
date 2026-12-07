@@ -145,18 +145,23 @@ export default async (req) => {
     volume: signed(clamp(body.volume, -50, 50), '%'),
   };
   // The service sometimes drops a connection before sending audio; retry while time allows
-  // (Netlify stops synchronous functions after 10 s).
+  // (Netlify stops synchronous functions after 10 s). Some voices (e.g. ar-EG-ShakirNeural) also
+  // fail on certain texts whenever rate/pitch/volume differ from the default: the same happens with
+  // edge-tts. So the second attempt drops those settings and tells the browser it did.
+  const neutral = { ...params, rate: '+0%', pitch: '+0Hz', volume: '+0%' };
+  const custom = params.rate !== '+0%' || params.pitch !== '+0Hz' || params.volume !== '+0%';
   const started = Date.now();
   let lastErr;
   for (let attempt = 1; attempt <= 3; attempt++) {
     const left = 9000 - (Date.now() - started);
     if (left < 2500) break;
+    const useNeutral = custom && attempt >= 2;
     try {
-      const r = await synthesize(params, left);
-      return json({ audio: r.audio.toString('base64'), cues: r.cues });
+      const r = await synthesize(useNeutral ? neutral : params, left);
+      return json({ audio: r.audio.toString('base64'), cues: r.cues, prosodyIgnored: useNeutral || undefined });
     } catch (e) {
       lastErr = e;
-      console.error(`tts attempt ${attempt} failed: ${e.message}`);
+      console.error(`tts attempt ${attempt}${useNeutral ? ' (default settings)' : ''} failed: ${e.message}`);
       if (!e.retryable && !/ECONNRESET|socket hang up|EAI_AGAIN/.test(e.message)) break;
       await new Promise((r) => setTimeout(r, 300 * attempt));
     }
