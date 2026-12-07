@@ -2,13 +2,16 @@
   const $ = (id) => document.getElementById(id);
   const KEY = 'voicefree.v1';
   const store = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } })();
-  const save = () => localStorage.setItem(KEY, JSON.stringify(store));
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch {} };
+  store.dict ||= [];
+  store.speakers ||= {};
 
   const state = {
     ui: document.documentElement.lang === 'en' ? 'en' : 'ar',
     voices: [], locale: store.locale || null, gender: store.gender || 'all',
     voice: store.voice || null, query: '', results: [],
     previewAudio: null, previewCtrl: null, sampleBtn: null,
+    music: null, // { name, buffer: ArrayBuffer, url }
   };
   const T = (k) => (I18N[state.ui][k] ?? I18N.en[k] ?? k);
 
@@ -22,7 +25,8 @@
     $('langBtn').textContent = lang === 'ar' ? 'EN' : 'ع';
     document.title = lang === 'ar' ? 'Voice free — تحويل النص إلى كلام مجاناً' : 'Voice free — Free Text to Speech Online';
     renderInfo();
-    if (state.voices.length) { renderLocales(); renderVoices(); }
+    if (state.voices.length) { renderLocales(); renderVoices(); renderSpeakers(); }
+    renderDict(); renderMusic();
     renderResults();
     setPreviewLabel();
   }
@@ -64,10 +68,10 @@
   let toastTimer;
   function toast(msg) {
     const el = $('toast'); el.textContent = msg; el.classList.remove('hidden');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.add("hidden"), msg.length > 60 ? 6000 : 2500);
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.add('hidden'), msg.length > 60 ? 6000 : 2500);
   }
   function showError(msg) { const a = $('alert'); a.textContent = msg; a.classList.toggle('hidden', !msg); }
-  const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   function localeName(code) {
     try {
       const n = new Intl.DisplayNames([state.ui], { type: 'language' }).of(code);
@@ -75,11 +79,151 @@
     } catch { return code; }
   }
   function download(url, name) { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); }
+  function downloadText(text, name, type) {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    download(url, name); setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
   const fmtSize = (n) => (n > 1048576 ? (n / 1048576).toFixed(2) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
   const fmtDur = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+  const voiceById = (id) => state.voices.find((v) => v.id === id);
+  const SPEAKER_COLORS = ['#7c3aed', '#db2777', '#0891b2', '#ea580c', '#16a34a', '#ca8a04', '#4f46e5', '#be123c'];
+
+  // ---------- pronunciation dictionary ----------
+  const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  function applyDict(text) {
+    const entries = [...store.dict].filter(([w]) => w.trim()).sort((a, b) => b[0].length - a[0].length);
+    for (const [w, say] of entries) {
+      const re = new RegExp(`(?<![\\p{L}\\p{N}])${reEscape(w.trim())}(?![\\p{L}\\p{N}])`, 'giu');
+      text = text.replace(re, say);
+    }
+    return text;
+  }
+  function renderDict() {
+    $('dictCount').textContent = store.dict.length || '';
+    $('dictList').innerHTML = store.dict.length
+      ? store.dict.map(([w, s], i) => `<span class="dict-item" dir="auto"><b>${esc(w)}</b> → ${esc(s)}<button data-dict-del="${i}" aria-label="${esc(T('delete'))}">×</button></span>`).join('')
+      : `<span class="muted small">${esc(T('dictEmpty'))}</span>`;
+  }
+  function addDict() {
+    const w = $('dictWord').value.trim(), s = $('dictSay').value.trim();
+    if (!w || !s) return;
+    const i = store.dict.findIndex(([x]) => x.toLowerCase() === w.toLowerCase());
+    if (i >= 0) store.dict[i] = [w, s]; else store.dict.push([w, s]);
+    save(); renderDict();
+    $('dictWord').value = ''; $('dictSay').value = ''; $('dictWord').focus();
+  }
+  $('dictAddBtn').onclick = addDict;
+  [$('dictWord'), $('dictSay')].forEach((el) => el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addDict(); } }));
+  $('dictList').onclick = (e) => {
+    const b = e.target.closest('[data-dict-del]');
+    if (b) { store.dict.splice(+b.dataset.dictDel, 1); save(); renderDict(); }
+  };
+
+  // ---------- dialogue mode ----------
+  const SPEAKER_RE = /^\s*([^\s:：\[\]][^:：\n\[\]]{0,23}?)\s*[:：]\s*(.*)$/u;
+  const isSpeakerName = (n) => /\p{L}/u.test(n) && !/^https?$/i.test(n) && n.split(/\s+/).length <= 3;
+  const dialogOn = () => $('dialogOn').checked;
+
+  function parseDialogue(text) {
+    const segs = [];
+    let cur = null;
+    for (const line of text.split('\n')) {
+      const m = SPEAKER_RE.exec(line);
+      const speaker = m && isSpeakerName(m[1]) ? m[1].trim() : null;
+      const body = speaker ? m[2] : line;
+      if (speaker && (!cur || cur.speaker !== speaker)) { cur = { speaker, text: body }; segs.push(cur); }
+      else if (!cur) { cur = { speaker: null, text: body }; segs.push(cur); }
+      else cur.text += '\n' + body;
+    }
+    return segs.filter((s) => s.text.trim());
+  }
+  const speakersIn = (text) => [...new Set(parseDialogue(text).map((s) => s.speaker).filter(Boolean))];
+
+  function autoVoiceFor(name, index, taken) {
+    const main = voiceById(state.voice);
+    if (index === 0 && main) return main.id;
+    const lang = (main?.locale || 'en-US').split('-')[0];
+    const pool = state.voices.filter((v) => v.locale.split('-')[0] === lang)
+      .sort((a, b) => (b.locale === main?.locale) - (a.locale === main?.locale));
+    const prevGender = index > 0 ? voiceById(taken[index - 1])?.gender : main?.gender;
+    const want = prevGender === 'Male' ? 'Female' : 'Male';
+    return (pool.find((v) => v.gender === want && !taken.includes(v.id)) ||
+            pool.find((v) => !taken.includes(v.id)) || main || state.voices[0]).id;
+  }
+  function speakerVoices(names) {
+    const out = {}, taken = [];
+    names.forEach((n, i) => {
+      let id = store.speakers[n];
+      if (!id || !voiceById(id)) { id = autoVoiceFor(n, i, taken); store.speakers[n] = id; }
+      out[n] = id; taken.push(id);
+    });
+    save();
+    return out;
+  }
+
+  let voiceOptionsCache = '';
+  function voiceOptions() {
+    if (voiceOptionsCache) return voiceOptionsCache;
+    const byLocale = {};
+    state.voices.forEach((v) => (byLocale[v.locale] ||= []).push(v));
+    voiceOptionsCache = Object.keys(byLocale).sort((a, b) => localeName(a).localeCompare(localeName(b), state.ui)).map((loc) =>
+      `<optgroup label="${esc(localeName(loc))} (${loc})">${byLocale[loc].map((v) =>
+        `<option value="${v.id}">${esc(v.name)} — ${v.gender === 'Female' ? T('female') : T('male')}</option>`).join('')}</optgroup>`).join('');
+    return voiceOptionsCache;
+  }
+
+  function renderSpeakers() {
+    voiceOptionsCache = '';
+    const box = $('speakers');
+    if (!dialogOn() || !state.voices.length) { box.innerHTML = ''; return; }
+    const segs = parseDialogue(ta.value);
+    const names = [...new Set(segs.map((s) => s.speaker).filter(Boolean))];
+    if (!names.length) { box.innerHTML = `<div class="muted small">${esc(T('noSpeakers'))}</div>`; return; }
+    const map = speakerVoices(names);
+    const rows = names.map((n, i) => `<div class="speaker">
+        <b dir="auto"><span class="dot" style="background:${SPEAKER_COLORS[i % SPEAKER_COLORS.length]}"></span>${esc(n)}</b>
+        <select data-speaker="${esc(n)}">${voiceOptions()}</select>
+        <button class="play-mini" data-speaker-play="${esc(n)}" title="${esc(T('previewAudio'))}"><svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></button>
+      </div>`);
+    if (segs.some((s) => !s.speaker)) {
+      const main = voiceById(state.voice);
+      rows.unshift(`<div class="speaker"><b>${esc(T('narrator'))}</b><span class="muted small">${esc(main ? main.name + ' (' + main.locale + ')' : '')}</span><span></span></div>`);
+    }
+    box.innerHTML = rows.join('');
+    box.querySelectorAll('select[data-speaker]').forEach((sel) => { sel.value = map[sel.dataset.speaker]; });
+  }
+  $('speakers').onchange = (e) => {
+    const sel = e.target.closest('select[data-speaker]');
+    if (sel) { store.speakers[sel.dataset.speaker] = sel.value; save(); }
+  };
+  $('speakers').onclick = (e) => {
+    const b = e.target.closest('[data-speaker-play]');
+    if (!b) return;
+    const name = b.dataset.speakerPlay;
+    const seg = parseDialogue(ta.value).find((s) => s.speaker === name);
+    runPreview((seg?.text || name).replace(BREAK_RE, ' ').slice(0, 200), store.speakers[name], b);
+  };
+  $('dialogOn').checked = !!store.dialog;
+  $('dialogOn').onchange = () => {
+    store.dialog = dialogOn(); save();
+    if (store.dialog) $('dialogTool').open = true;
+    renderSpeakers();
+  };
+  $('dialogExample').onclick = () => {
+    ta.value = T('dialogExampleText'); updCounts();
+    // The example's first speaker is male and the second female: match voices to that
+    const [male, female] = [...new Set(parseDialogue(ta.value).map((s) => s.speaker))];
+    const lang = (voiceById(state.voice)?.locale || (state.ui === 'ar' ? 'ar-EG' : 'en-US')).split('-')[0];
+    const pick = (g) => state.voices.find((v) => v.locale.startsWith(lang + '-') && v.gender === g && v.locale === voiceById(state.voice)?.locale)
+      || state.voices.find((v) => v.locale.startsWith(lang + '-') && v.gender === g);
+    if (male && pick('Male')) store.speakers[male] = pick('Male').id;
+    if (female && pick('Female')) store.speakers[female] = pick('Female').id;
+    save();
+    $('dialogOn').checked = true; $('dialogOn').onchange();
+  };
 
   // ---------- synthesis (browser splits text; /api/tts handles one chunk) ----------
-  const CHUNK = 500, PARALLEL = 3, BYTES_PER_SEC = 48000 / 8;
+  const CHUNK = 500, PARALLEL = 3, BYTES_PER_SEC = 48000 / 8, TURN_GAP_MS = 350;
   const BREAK_RE = /\[break:(\d+(?:\.\d+)?)(ms|s)\]/gi;
   // One silent MPEG-2 Layer III frame (24 kHz, 48 kbps, mono) = 24 ms
   const SILENT_FRAME = (() => { const f = new Uint8Array(144); f.set([0xff, 0xf3, 0x64, 0xc4]); return f; })();
@@ -148,40 +292,36 @@
     const p = (n, l = 2) => String(n).padStart(l, '0');
     return `${p(h)}:${p(m)}:${p(s)}${sep}${p(ms, 3)}`;
   }
+  const cueText = ([, , s, who]) => (who ? `${who}: ${s}` : s);
+  const makeSrt = (cues) => cues.map((c, i) => `${i + 1}\n${ts(c[0], ',')} --> ${ts(c[1], ',')}\n${cueText(c)}\n`).join('\n');
+  const makeVtt = (cues) => 'WEBVTT\n\n' + cues.map((c) => `${ts(c[0], '.')} --> ${ts(c[1], '.')}\n${c[3] ? `<v ${c[3]}>` : ''}${c[2]}\n`).join('\n');
 
-  async function toWav(mp3Blob) {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const buf = await ctx.decodeAudioData(await mp3Blob.arrayBuffer());
-    ctx.close();
-    const data = buf.getChannelData(0), rate = buf.sampleRate, n = data.length;
-    const out = new DataView(new ArrayBuffer(44 + n * 2));
-    const str = (o, s) => [...s].forEach((c, i) => out.setUint8(o + i, c.charCodeAt(0)));
-    str(0, 'RIFF'); out.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt ');
-    out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true);
-    out.setUint32(24, rate, true); out.setUint32(28, rate * 2, true); out.setUint16(32, 2, true); out.setUint16(34, 16, true);
-    str(36, 'data'); out.setUint32(40, n * 2, true);
-    for (let i = 0; i < n; i++) out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, data[i])) * 0x7fff, true);
-    return new Blob([out], { type: 'audio/wav' });
+  // Segments to speak: [{ voice, label, text }]
+  function buildSegments(text, voiceOverride) {
+    if (voiceOverride || !dialogOn()) return [{ voice: voiceOverride || state.voice, label: null, text }];
+    const segs = parseDialogue(text);
+    const map = speakerVoices([...new Set(segs.map((s) => s.speaker).filter(Boolean))]);
+    return segs.map((s) => ({ voice: s.speaker ? map[s.speaker] : state.voice, label: s.speaker, text: s.text }));
   }
 
   async function synth(text, opts = {}) {
-    const voice = opts.voice || state.voice;
-    // plan: [{chunk:i} | {pause:ms}]
+    // plan: [{ chunk: i } | { pause: ms }]; chunks: [{ text, voice, label }]
     const plan = [], chunks = [];
-    if (opts.preview) {
-      const c = toChunks(text.replace(BREAK_RE, ' ').replace(/\n/g, ' '))[0];
-      if (c) { plan.push({ chunk: 0 }); chunks.push(c); }
-    } else {
+    const segments = buildSegments(opts.preview ? text.replace(BREAK_RE, ' ') : text, opts.voice);
+    segments.forEach((seg, si) => {
+      if (si > 0 && !opts.preview) plan.push({ pause: TURN_GAP_MS });
+      const body = applyDict(seg.text);
+      const pushText = (t) => toChunks(t).forEach((c) => { plan.push({ chunk: chunks.length }); chunks.push({ text: c, voice: seg.voice, label: seg.label }); });
       let last = 0;
-      const pushText = (t) => toChunks(t).forEach((c) => { plan.push({ chunk: chunks.length }); chunks.push(c); });
-      for (const m of text.matchAll(BREAK_RE)) {
-        pushText(text.slice(last, m.index));
+      for (const m of body.matchAll(BREAK_RE)) {
+        pushText(body.slice(last, m.index));
         const n = parseFloat(m[1]);
         plan.push({ pause: Math.min(60000, m[2].toLowerCase() === 'ms' ? n : n * 1000) });
         last = m.index + m[0].length;
       }
-      pushText(text.slice(last));
-    }
+      pushText(body.slice(last));
+    });
+    if (opts.preview) { plan.length = 0; chunks.length = Math.min(chunks.length, 1); if (chunks.length) plan.push({ chunk: 0 }); }
     if (!chunks.length) throw new Error(T('textRequired'));
 
     state.prosodyIgnored = false;
@@ -191,7 +331,7 @@
     const worker = async () => {
       while (next < chunks.length) {
         const i = next++;
-        results[i] = await callApi(chunks[i], voice, opts.signal);
+        results[i] = await callApi(chunks[i].text, chunks[i].voice, opts.signal);
         opts.onProgress?.(++done, chunks.length);
       }
     };
@@ -205,18 +345,139 @@
         for (let i = 0; i < frames; i++) parts.push(SILENT_FRAME);
         t += frames * 0.024;
       } else {
-        const r = results[step.chunk];
-        r.cues.forEach(([a, b, s]) => cues.push([a + t, b + t, s]));
+        const r = results[step.chunk], label = chunks[step.chunk].label;
+        r.cues.forEach(([a, b, s]) => cues.push([+(a + t).toFixed(3), +(b + t).toFixed(3), s, label || undefined]));
         parts.push(r.bytes);
         t += r.bytes.length / BYTES_PER_SEC;
       }
     }
     if (state.prosodyIgnored) toast(T('prosodyIgnored'));
-    let blob = new Blob(parts, { type: 'audio/mpeg' });
-    if (!opts.preview && $('formatSel').value === 'wav') blob = await toWav(blob);
-    const srt = cues.map(([a, b, s], i) => `${i + 1}\n${ts(a, ',')} --> ${ts(b, ',')}\n${s}\n`).join('\n');
-    const vtt = 'WEBVTT\n\n' + cues.map(([a, b, s]) => `${ts(a, '.')} --> ${ts(b, '.')}\n${s}\n`).join('\n');
-    return { blob, mime: blob.type, duration: Math.round(t * 100) / 100, srt, vtt };
+    return { blob: new Blob(parts, { type: 'audio/mpeg' }), duration: t, cues };
+  }
+
+  // ---------- audio encoding & background music ----------
+  function encodeWav(buf) {
+    const ch = buf.numberOfChannels, rate = buf.sampleRate, n = buf.length;
+    const out = new DataView(new ArrayBuffer(44 + n * ch * 2));
+    const str = (o, s) => [...s].forEach((c, i) => out.setUint8(o + i, c.charCodeAt(0)));
+    str(0, 'RIFF'); out.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVEfmt ');
+    out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, ch, true);
+    out.setUint32(24, rate, true); out.setUint32(28, rate * ch * 2, true); out.setUint16(32, ch * 2, true); out.setUint16(34, 16, true);
+    str(36, 'data'); out.setUint32(40, n * ch * 2, true);
+    const data = [...Array(ch)].map((_, c) => buf.getChannelData(c));
+    let o = 44;
+    for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++, o += 2) out.setInt16(o, Math.max(-1, Math.min(1, data[c][i])) * 0x7fff, true);
+    return new Blob([out], { type: 'audio/wav' });
+  }
+
+  let lamePromise;
+  const loadLame = () => (lamePromise ||= new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = '/vendor/lame.min.js';
+    s.onload = () => res(window.lamejs); s.onerror = rej; document.head.appendChild(s);
+  }));
+  async function encodeMp3(buf) {
+    const lamejs = await loadLame();
+    const ch = Math.min(2, buf.numberOfChannels);
+    const enc = new lamejs.Mp3Encoder(ch, buf.sampleRate, ch === 2 ? 128 : 96);
+    const toInt16 = (f) => { const o = new Int16Array(f.length); for (let i = 0; i < f.length; i++) o[i] = Math.max(-1, Math.min(1, f[i])) * 0x7fff; return o; };
+    const L = toInt16(buf.getChannelData(0)), R = ch === 2 ? toInt16(buf.getChannelData(1)) : null;
+    const out = [];
+    for (let i = 0; i < L.length; i += 1152) {
+      const m = ch === 2 ? enc.encodeBuffer(L.subarray(i, i + 1152), R.subarray(i, i + 1152)) : enc.encodeBuffer(L.subarray(i, i + 1152));
+      if (m.length) out.push(new Uint8Array(m));
+      if (i % (1152 * 200) === 0) await new Promise((r) => setTimeout(r)); // keep the page responsive
+    }
+    const end = enc.flush(); if (end.length) out.push(new Uint8Array(end));
+    return new Blob(out, { type: 'audio/mpeg' });
+  }
+
+  async function decode(arrayBuffer) {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    try { return await ctx.decodeAudioData(arrayBuffer.slice(0)); } finally { ctx.close(); }
+  }
+
+  async function mixMusic(voiceBlob, voiceDur) {
+    const [voice, music] = await Promise.all([decode(await voiceBlob.arrayBuffer()), decode(state.music.buffer)]);
+    const fade = $('musicFade').checked;
+    const rate = 44100, tail = fade ? 2.5 : 0.5;
+    const total = voice.duration + tail;
+    const ctx = new OfflineAudioContext(2, Math.ceil(total * rate), rate);
+    const v = ctx.createBufferSource(); v.buffer = voice; v.connect(ctx.destination); v.start(0);
+    const m = ctx.createBufferSource(); m.buffer = music; m.loop = true;
+    const g = ctx.createGain(); const vol = +$('musicVol').value / 100;
+    g.gain.setValueAtTime(vol, 0);
+    if (fade) { g.gain.setValueAtTime(vol, Math.max(0, total - 3)); g.gain.linearRampToValueAtTime(0, total); }
+    m.connect(g); g.connect(ctx.destination); m.start(0);
+    return ctx.startRendering();
+  }
+
+  function renderMusic() {
+    const has = !!state.music;
+    $('musicName').textContent = has ? '🎵 ' + state.music.name : '';
+    $('musicRemove').classList.toggle('hidden', !has);
+    $('musicPreview').classList.toggle('hidden', !has);
+    $('musicState').textContent = has ? T('musicOn') : '';
+  }
+  $('musicInput').onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    try {
+      const buffer = await f.arrayBuffer();
+      await decode(buffer); // validate
+      if (state.music) URL.revokeObjectURL(state.music.url);
+      state.music = { name: f.name, buffer, url: URL.createObjectURL(f) };
+      $('musicPreview').src = state.music.url;
+      $('musicPreview').volume = +$('musicVol').value / 100;
+    } catch { toast(T('musicError')); }
+    renderMusic();
+  };
+  $('musicRemove').onclick = () => {
+    if (state.music) URL.revokeObjectURL(state.music.url);
+    state.music = null; $('musicPreview').removeAttribute('src'); renderMusic();
+  };
+  if (store.musicVol) $('musicVol').value = store.musicVol;
+  if (store.musicFade != null) $('musicFade').checked = store.musicFade;
+  const updMusicVol = () => {
+    $('musicVolVal').textContent = $('musicVol').value + '%';
+    $('musicPreview').volume = +$('musicVol').value / 100;
+    store.musicVol = +$('musicVol').value; save();
+  };
+  $('musicVol').oninput = updMusicVol; updMusicVol();
+  $('musicFade').onchange = () => { store.musicFade = $('musicFade').checked; save(); };
+
+  // ---------- history (IndexedDB) ----------
+  const MAX_HISTORY = 30;
+  const db = (() => {
+    let p;
+    const open = () => (p ||= new Promise((res, rej) => {
+      const r = indexedDB.open('voicefree', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('results', { keyPath: 'id' });
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    }));
+    const tx = async (mode, fn) => {
+      const d = await open();
+      return new Promise((res, rej) => {
+        const t = d.transaction('results', mode); const st = t.objectStore('results');
+        const out = fn(st);
+        t.oncomplete = () => res(out?.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+      });
+    };
+    return {
+      all: () => tx('readonly', (s) => s.getAll()),
+      put: (item) => tx('readwrite', (s) => s.put(item)),
+      del: (id) => tx('readwrite', (s) => s.delete(id)),
+      clear: () => tx('readwrite', (s) => s.clear()),
+    };
+  })();
+  const persistable = ({ url, ...rest }) => rest;
+
+  async function loadHistory() {
+    try {
+      const items = (await db.all()) || [];
+      items.sort((a, b) => b.id - a.id);
+      state.results = items.map((it) => ({ ...it, url: URL.createObjectURL(it.blob) }));
+      renderResults();
+    } catch {}
   }
 
   // ---------- voices ----------
@@ -231,7 +492,7 @@
     }
     const locales = new Set(state.voices.map((v) => v.locale));
     if (!state.locale || !locales.has(state.locale)) state.locale = state.ui === 'ar' ? 'ar-EG' : 'en-US';
-    renderLocales(); renderVoices();
+    renderLocales(); renderVoices(); renderSpeakers();
   }
 
   function renderLocales() {
@@ -264,7 +525,7 @@
           <svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
         </button>
       </div>`).join('') : `<div class="muted pad">—</div>`;
-    const sel = state.voices.find((v) => v.id === state.voice);
+    const sel = voiceById(state.voice);
     $('selVoiceLabel').textContent = sel ? `${T('selected')} ${sel.name} (${sel.locale})` : '';
     store.voice = state.voice; store.locale = state.locale; store.gender = state.gender; save();
   }
@@ -278,9 +539,9 @@
     const row = e.target.closest('.voice');
     if (row) {
       state.voice = row.dataset.id;
-      const v = state.voices.find((x) => x.id === state.voice);
+      const v = voiceById(state.voice);
       if (v && v.locale !== state.locale) { state.locale = v.locale; renderLocales(); }
-      renderVoices();
+      renderVoices(); renderSpeakers();
     }
   };
   $('voiceList').onkeydown = (e) => { if (e.key === 'Enter') e.target.closest('.voice')?.click(); };
@@ -302,10 +563,12 @@
   // ---------- text ----------
   const ta = $('text');
   ta.value = store.text || '';
+  let speakerTimer;
   function updCounts() {
     $('charCount').textContent = ta.value.length.toLocaleString();
     $('lineCount').textContent = ta.value ? ta.value.split('\n').filter((l) => l.trim()).length : 0;
     store.text = ta.value.slice(0, 20000); save();
+    clearTimeout(speakerTimer); speakerTimer = setTimeout(renderSpeakers, 300);
   }
   ta.oninput = updCounts; updCounts();
 
@@ -319,12 +582,79 @@
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); generate(); }
   });
   $('clearText').onclick = () => { ta.value = ''; updCounts(); ta.focus(); };
+
+  // ---------- import: TXT, PDF, DOCX ----------
+  async function readPdf(buffer) {
+    const pdfjs = await import('/vendor/pdf.min.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.min.mjs';
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(buffer) }).promise;
+    const pages = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const content = await (await doc.getPage(i)).getTextContent();
+      let page = '';
+      for (const it of content.items) page += it.str + (it.hasEOL ? '\n' : (it.str && !/\s$/.test(it.str) ? ' ' : ''));
+      pages.push(page.replace(/[ \t]+\n/g, '\n').trim());
+    }
+    return pages.filter(Boolean).join('\n\n');
+  }
+
+  // Minimal .docx reader: find word/document.xml in the zip and inflate it with the browser's DecompressionStream
+  async function readDocx(buffer) {
+    const bytes = new Uint8Array(buffer), dv = new DataView(buffer);
+    let eocd = -1;
+    for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw new Error('zip');
+    const count = dv.getUint16(eocd + 10, true);
+    let p = dv.getUint32(eocd + 16, true), xml = null;
+    for (let k = 0; k < count && dv.getUint32(p, true) === 0x02014b50; k++) {
+      const method = dv.getUint16(p + 10, true), size = dv.getUint32(p + 20, true);
+      const nLen = dv.getUint16(p + 28, true), xLen = dv.getUint16(p + 30, true), cLen = dv.getUint16(p + 32, true);
+      const local = dv.getUint32(p + 42, true);
+      const name = new TextDecoder().decode(bytes.subarray(p + 46, p + 46 + nLen));
+      if (name === 'word/document.xml') {
+        const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
+        const data = bytes.subarray(start, start + size);
+        xml = method === 0 ? new TextDecoder().decode(data)
+          : await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+        break;
+      }
+      p += 46 + nLen + xLen + cLen;
+    }
+    if (!xml) throw new Error('docx');
+    const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    const paras = [...doc.getElementsByTagNameNS(W, 'p')].map((pEl) => {
+      let s = '';
+      const walk = (n) => {
+        for (const c of n.childNodes) {
+          if (c.namespaceURI === W && c.localName === 't') s += c.textContent;
+          else if (c.namespaceURI === W && c.localName === 'tab') s += ' ';
+          else if (c.namespaceURI === W && (c.localName === 'br' || c.localName === 'cr')) s += '\n';
+          else if (c.nodeType === 1) walk(c);
+        }
+      };
+      walk(pEl);
+      return s;
+    });
+    return paras.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
   $('fileInput').onchange = async (e) => {
     const f = e.target.files[0]; e.target.value = '';
     if (!f) return;
-    const txt = await f.text();
-    if (txt.length > 100000) { toast(T('fileTooBig')); return; }
-    ta.value = txt; updCounts(); toast(T('imported'));
+    const ext = f.name.split('.').pop().toLowerCase();
+    const busy = $('importing'); busy.textContent = T('importing'); busy.classList.remove('hidden');
+    try {
+      let txt;
+      if (ext === 'txt' || f.type === 'text/plain') txt = await f.text();
+      else if (ext === 'pdf') { txt = await readPdf(await f.arrayBuffer()); if (!txt.trim()) { toast(T('pdfNoText')); return; } }
+      else if (ext === 'docx') txt = await readDocx(await f.arrayBuffer());
+      else { toast(T('unsupportedFile')); return; }
+      if (txt.length > 100000) { toast(T('fileTooBig')); return; }
+      ta.value = txt; updCounts(); toast(T('imported'));
+    } catch (err) {
+      console.error(err); toast(T('fileReadError'));
+    } finally { busy.classList.add('hidden'); }
   };
 
   // ---------- preview ----------
@@ -360,12 +690,14 @@
     if (!state.voice) return showError(T('chooseVoice'));
     const text = ta.value.trim();
     if (!text) return showError(T('textRequired'));
-    runPreview(text.slice(0, 3000), state.voice);
+    runPreview(text.slice(0, 3000), undefined);
   };
   function playSample(voiceId, btn) {
     if (state.sampleBtn === btn) { stopPreview(); return; }
-    const v = state.voices.find((x) => x.id === voiceId);
-    const own = ta.value.trim().split('\n')[0].slice(0, 160);
+    const v = voiceById(voiceId);
+    let own = ta.value.trim().split('\n')[0];
+    if (dialogOn()) { const m = SPEAKER_RE.exec(own); if (m && isSpeakerName(m[1])) own = m[2]; }
+    own = own.replace(BREAK_RE, ' ').slice(0, 160).trim();
     const lang = v.locale.slice(0, 2);
     const text = own || (lang === 'ar' ? I18N.ar.sample : lang === 'en' ? I18N.en.sample : `${v.name}. Voice free.`);
     runPreview(text, voiceId, btn);
@@ -384,22 +716,38 @@
     btn.querySelector('span').textContent = T('generating');
     $('progress').classList.remove('hidden');
     const t0 = Date.now();
-    let prog = '';
-    const tick = setInterval(() => { $('progressText').textContent = `${T('generating')}${prog} · ${((Date.now() - t0) / 1000).toFixed(0)}s`; }, 250);
+    let prog = '', label = T('generating');
+    const tick = setInterval(() => { $('progressText').textContent = `${label}${prog} · ${((Date.now() - t0) / 1000).toFixed(0)}s`; }, 250);
     try {
+      const dialog = dialogOn();
       const r = await synth(text, { onProgress: (d, n) => { prog = n > 1 ? ` ${d}/${n}` : ''; } });
-      const blob = r.blob;
-      const v = state.voices.find((x) => x.id === state.voice);
+      let blob = r.blob, duration = r.duration;
+      const wantWav = $('formatSel').value === 'wav';
+      const withMusic = !!state.music;
+      if (withMusic) {
+        label = T('mixing'); prog = '';
+        const mixed = await mixMusic(r.blob, r.duration);
+        duration = mixed.duration;
+        blob = wantWav ? encodeWav(mixed) : await encodeMp3(mixed);
+      } else if (wantWav) {
+        blob = encodeWav(await decode(await r.blob.arrayBuffer()));
+      }
+      const names = dialog ? [...new Set(r.cues.map((c) => c[3]).filter(Boolean))] : [];
+      const v = voiceById(state.voice);
       const item = {
-        id: Date.now(), text, voice: v ? v.name : state.voice, locale: v?.locale || '',
-        ext: r.mime === 'audio/wav' ? 'wav' : 'mp3', size: blob.size, duration: r.duration,
-        url: URL.createObjectURL(blob),
-        srt: URL.createObjectURL(new Blob([r.srt], { type: 'text/plain' })),
-        vtt: URL.createObjectURL(new Blob([r.vtt], { type: 'text/vtt' })),
-        time: new Date(),
+        id: Date.now(), text, voice: names.length ? names.join('، ') : (v ? v.name : state.voice),
+        locale: names.length ? '' : (v?.locale || ''), ext: blob.type === 'audio/wav' ? 'wav' : 'mp3',
+        size: blob.size, duration, time: Date.now(), blob, cues: r.cues, dialog: names.length > 0, music: withMusic,
+        speakers: names,
       };
+      item.url = URL.createObjectURL(blob);
       state.results.unshift(item);
+      // keep the newest MAX_HISTORY
+      while (state.results.length > MAX_HISTORY) {
+        const old = state.results.pop(); URL.revokeObjectURL(old.url); db.del(old.id).catch(() => {});
+      }
       renderResults();
+      db.put(persistable(item)).catch(() => toast(T('storageFull')));
       if ($('autoplay').checked) document.querySelector(`#res-${item.id} audio`)?.play().catch(() => {});
     } catch (err) {
       showError(err.message);
@@ -411,38 +759,88 @@
   }
   $('generateBtn').onclick = generate;
 
-  // ---------- results ----------
+  // ---------- results + live transcript ----------
+  function transcriptHtml(r) {
+    if (!r.cues?.length) return `<p class="result-text" dir="auto">${esc(r.text)}</p>`;
+    const colors = {}; (r.speakers || []).forEach((n, i) => (colors[n] = SPEAKER_COLORS[i % SPEAKER_COLORS.length]));
+    let prev;
+    return `<div class="transcript" dir="auto">${r.cues.map((c, i) => {
+      const who = c[3] && c[3] !== prev ? `${i ? '<br>' : ''}<span class="who" style="color:${colors[c[3]] || ''}">${esc(c[3])}:</span> ` : '';
+      prev = c[3];
+      return `${who}<span class="cue" data-i="${i}" data-start="${c[0]}">${esc(c[2])}</span> `;
+    }).join('')}</div>`;
+  }
   function renderResults() {
     const box = $('results');
     if (!state.results.length) { box.innerHTML = `<div class="empty muted">${esc(T('noResult'))}</div>`; return; }
-    box.innerHTML = state.results.map((r) => {
-      const base = `voicefree-${r.voice.replace(/\W+/g, '')}-${r.id}`;
-      return `<div class="result" id="res-${r.id}">
-        <div class="result-top"><b>🔊 ${esc(r.voice)} <span class="muted small">${r.locale}</span></b>
-          <span class="muted small">${fmtDur(r.duration)} · ${fmtSize(r.size)} · ${r.time.toLocaleTimeString(state.ui)}</span></div>
-        <p class="result-text" dir="auto">${esc(r.text)}</p>
+    box.innerHTML = `<p class="muted small" style="margin:0 0 10px">💾 ${esc(T('historyNote'))}</p>` + state.results.map((r) => {
+      const base = `voicefree-${String(r.voice).replace(/[^\p{L}\p{N}]+/gu, '-')}-${r.id}`;
+      const tags = [r.dialog && T('tagDialog'), r.music && T('tagMusic')].filter(Boolean).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
+      return `<div class="result" id="res-${r.id}" data-id="${r.id}">
+        <div class="result-top"><b dir="auto">🔊 ${esc(r.voice)} <span class="muted small">${r.locale || ''}</span></b>
+          <span class="muted small">${fmtDur(r.duration)} · ${fmtSize(r.size)} · ${new Date(r.time).toLocaleString(state.ui, { dateStyle: 'short', timeStyle: 'short' })}</span></div>
+        ${tags ? `<div class="result-tags">${tags}</div>` : ''}
+        ${transcriptHtml(r)}
         <audio controls preload="metadata" src="${r.url}"></audio>
         <div class="result-actions">
-          <button class="btn primary sm" data-dl="${r.url}" data-name="${base}.${r.ext}">${esc(T('downloadAudio').replace('{f}', r.ext.toUpperCase()))}</button>
-          <button class="btn ghost sm" data-dl="${r.srt}" data-name="${base}.srt">${esc(T('downloadSrt'))}</button>
-          <button class="btn ghost sm" data-dl="${r.vtt}" data-name="${base}.vtt">${esc(T('downloadVtt'))}</button>
+          <button class="btn primary sm" data-dl="audio" data-name="${base}.${r.ext}">${esc(T('downloadAudio').replace('{f}', r.ext.toUpperCase()))}</button>
+          ${r.cues?.length ? `<button class="btn ghost sm" data-dl="srt" data-name="${base}.srt">${esc(T('downloadSrt'))}</button>
+          <button class="btn ghost sm" data-dl="vtt" data-name="${base}.vtt">${esc(T('downloadVtt'))}</button>` : ''}
           <button class="btn ghost sm danger" data-del="${r.id}">${esc(T('delete'))}</button>
         </div></div>`;
     }).join('');
   }
-  function revoke(r) { [r.url, r.srt, r.vtt].forEach((u) => URL.revokeObjectURL(u)); }
+  const resultOf = (el) => state.results.find((r) => r.id === +el.closest('.result')?.dataset.id);
+
   $('results').onclick = (e) => {
     const dl = e.target.closest('[data-dl]');
-    if (dl) return download(dl.dataset.dl, dl.dataset.name);
+    if (dl) {
+      const r = resultOf(dl);
+      if (dl.dataset.dl === 'audio') return download(r.url, dl.dataset.name);
+      if (dl.dataset.dl === 'srt') return downloadText(makeSrt(r.cues), dl.dataset.name, 'text/plain');
+      return downloadText(makeVtt(r.cues), dl.dataset.name, 'text/vtt');
+    }
+    const cue = e.target.closest('.cue');
+    if (cue) {
+      const audio = cue.closest('.result').querySelector('audio');
+      audio.currentTime = +cue.dataset.start + 0.01; audio.play().catch(() => {});
+      return;
+    }
     const del = e.target.closest('[data-del]');
     if (del) {
       const i = state.results.findIndex((r) => r.id === +del.dataset.del);
-      if (i >= 0) { revoke(state.results[i]); state.results.splice(i, 1); renderResults(); }
+      if (i >= 0) {
+        URL.revokeObjectURL(state.results[i].url); db.del(state.results[i].id).catch(() => {});
+        state.results.splice(i, 1); renderResults();
+      }
     }
   };
-  $('clearResults').onclick = () => { state.results.forEach(revoke); state.results = []; renderResults(); };
+  // timeupdate doesn't bubble: listen in the capture phase
+  $('results').addEventListener('timeupdate', (e) => {
+    const audio = e.target, el = audio.closest('.result'), r = el && resultOf(el);
+    if (!r?.cues?.length) return;
+    const t = audio.currentTime;
+    let idx = -1;
+    for (let i = 0; i < r.cues.length; i++) { if (r.cues[i][0] <= t) idx = i; else break; }
+    if (idx >= 0 && t > r.cues[idx][1] + 0.6) idx = -1; // in a pause
+    const prev = el.querySelector('.cue.on');
+    const cur = idx >= 0 ? el.querySelector(`.cue[data-i="${idx}"]`) : null;
+    if (prev === cur) return;
+    prev?.classList.remove('on');
+    if (cur) {
+      cur.classList.add('on');
+      const box = cur.closest('.transcript');
+      const top = cur.offsetTop - box.offsetTop;
+      if (top < box.scrollTop || top > box.scrollTop + box.clientHeight - 30) box.scrollTop = top - 20;
+    }
+  }, true);
+  $('clearResults').onclick = () => {
+    state.results.forEach((r) => URL.revokeObjectURL(r.url));
+    state.results = []; renderResults(); db.clear().catch(() => {});
+  };
 
   $('year').textContent = new Date().getFullYear();
   applyI18n();
   loadVoices();
+  loadHistory();
 })();

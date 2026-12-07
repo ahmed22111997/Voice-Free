@@ -103,7 +103,7 @@
               <label class="btn ghost sm">
                 <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm-1 1.5L18.5 9H13zM12 18l-4-4h3v-4h2v4h3z"/></svg>
                 <span data-i18n="importFile"></span>
-                <input type="file" id="fileInput" accept=".txt,text/plain" hidden />
+                <input type="file" id="fileInput" accept=".txt,.pdf,.docx,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden />
               </label>
               <button class="btn ghost sm" id="breakBtn" title="Ctrl+B">[break]</button>
               <button class="btn ghost sm" id="clearText" data-i18n="clear"></button>
@@ -113,6 +113,7 @@
           <div class="text-foot">
             <span class="muted"><b id="charCount">0</b> <span data-i18n="characters"></span> · <b id="lineCount">0</b> <span data-i18n="lines"></span></span>
             <span class="muted small" id="selVoiceLabel"></span>
+            <span class="muted small hidden" id="importing"></span>
           </div>
           <div class="actions">
             <button class="btn secondary" id="previewBtn">
@@ -126,6 +127,56 @@
           </div>
           <div class="progress hidden" id="progress"><div class="bar"></div><span id="progressText"></span></div>
           <div class="alert hidden" id="alert"></div>
+        </div>
+
+        <div class="card extras">
+          <h2 class="card-title"><span data-i18n="extras"></span> <span class="badge" data-i18n="extrasBadge"></span></h2>
+
+          <details class="tool" id="dialogTool">
+            <summary><span class="tool-ic">🎭</span><div><b data-i18n="dialogTitle"></b><small data-i18n="dialogSub"></small></div>
+              <label class="switch" onclick="event.stopPropagation()"><input type="checkbox" id="dialogOn" /><span class="slider"></span></label>
+            </summary>
+            <div class="tool-body">
+              <p class="muted small" data-i18n="dialogHint"></p>
+              <button class="btn ghost sm" id="dialogExample" data-i18n="dialogExample"></button>
+              <div id="speakers" class="speakers"></div>
+            </div>
+          </details>
+
+          <details class="tool" id="dictTool">
+            <summary><span class="tool-ic">📖</span><div><b data-i18n="dictTitle"></b><small data-i18n="dictSub"></small></div><span class="count" id="dictCount"></span></summary>
+            <div class="tool-body">
+              <p class="muted small" data-i18n="dictHint"></p>
+              <div class="dict-add">
+                <input id="dictWord" type="text" data-i18n-ph="dictWord" dir="auto" />
+                <span class="arrow">→</span>
+                <input id="dictSay" type="text" data-i18n-ph="dictSay" dir="auto" />
+                <button class="btn secondary sm" id="dictAddBtn" data-i18n="add"></button>
+              </div>
+              <div id="dictList" class="dict-list"></div>
+            </div>
+          </details>
+
+          <details class="tool" id="musicTool">
+            <summary><span class="tool-ic">🎵</span><div><b data-i18n="musicTitle"></b><small data-i18n="musicSub"></small></div><span class="count" id="musicState"></span></summary>
+            <div class="tool-body">
+              <p class="muted small" data-i18n="musicHint"></p>
+              <div class="music-row">
+                <label class="btn ghost sm">
+                  <span data-i18n="chooseMusic"></span>
+                  <input type="file" id="musicInput" accept="audio/*" hidden />
+                </label>
+                <span class="small" id="musicName"></span>
+                <button class="btn ghost sm danger hidden" id="musicRemove" data-i18n="removeMusic"></button>
+              </div>
+              <div class="field">
+                <div class="range-head"><span data-i18n="musicVolume"></span><b id="musicVolVal">15%</b></div>
+                <input id="musicVol" type="range" min="5" max="60" step="1" value="15" />
+              </div>
+              <label class="switch"><input type="checkbox" id="musicFade" checked /><span class="slider"></span><span data-i18n="musicFade"></span></label>
+              <audio id="musicPreview" controls class="hidden"></audio>
+            </div>
+          </details>
         </div>
 
         <div class="card">
