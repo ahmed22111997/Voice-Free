@@ -3,7 +3,7 @@
 موقع مجاني لتحويل النص إلى كلام: 315 صوت في 142 لغة ولهجة، وتحميل MP3 وWAV، وترجمة SRT وVTT.
 
 ## ⚠️ مهم: متستخدمش السحب والإفلات (Drag & Drop)
-الموقع فيه **Netlify Function** (ملف `netlify/functions/tts.mjs`) بتولّد الصوت، وطريقة السحب والإفلات بترفع الملفات الثابتة بس، فالصوت **مش هيشتغل**.
+الموقع فيه **Netlify Function** (ملف `netlify/functions/tts/tts.mjs`) بتولّد الصوت، وطريقة السحب والإفلات بترفع الملفات الثابتة بس، فالصوت **مش هيشتغل**.
 ارفعه بطريقة من دول:
 
 ### الطريقة 1: من GitHub (الأسهل)
@@ -36,10 +36,10 @@ public/               الواجهة (HTML/CSS/JS)
   style.css
   voices.json         قائمة الأصوات
   logo.svg
-netlify/functions/
+netlify/functions/tts/
   tts.mjs             الـ API: ‏POST /api/tts
   drm.mjs             توليد التوكن المطلوب لخدمة الأصوات
-  drm.consts.mjs
+  drm-consts.mjs
 netlify.toml          إعدادات Netlify
 package.json
 ```
