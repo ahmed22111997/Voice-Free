@@ -48,6 +48,8 @@ export function synthesize({ text, voice, rate, pitch, volume }, timeoutMs = 900
     const audio = [];
     const cues = [];
     let done = false;
+    let opened = false;
+    const paths = [];
     const finish = (err) => {
       if (done) return;
       done = true;
@@ -60,6 +62,7 @@ export function synthesize({ text, voice, rate, pitch, volume }, timeoutMs = 900
     const timer = setTimeout(() => finish(new Error('Synthesis timed out')), timeoutMs);
 
     ws.on('open', () => {
+      opened = true;
       ws.send(
         `X-Timestamp:${jsDate()}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n` +
         '{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"true","wordBoundaryEnabled":"false"},' +
@@ -86,6 +89,7 @@ export function synthesize({ text, voice, rate, pitch, volume }, timeoutMs = 900
       const s = data.toString('utf8');
       const sep = s.indexOf('\r\n\r\n');
       const h = parseHeaders(s.slice(0, sep));
+      if (h.Path) paths.push(h.Path);
       if (h.Path === 'audio.metadata') {
         try {
           for (const m of JSON.parse(s.slice(sep + 4)).Metadata || []) {
@@ -101,7 +105,14 @@ export function synthesize({ text, voice, rate, pitch, volume }, timeoutMs = 900
     });
     ws.on('unexpected-response', (_req, res) => finish(new Error(`Voice service refused the connection (HTTP ${res.statusCode})`)));
     ws.on('error', (e) => finish(e));
-    ws.on('close', () => finish(audio.length ? null : new Error('Connection closed before audio was received')));
+    ws.on('close', (code, reason) => {
+      if (audio.length) return finish();
+      const why = [`code ${code}`, reason?.length ? `reason "${reason.toString()}"` : '', opened ? 'after open' : 'before open',
+        paths.length ? `got ${paths.join(',')}` : 'no messages'].filter(Boolean).join(', ');
+      const err = new Error(`Connection closed before audio was received (${why})`);
+      err.retryable = code !== 1007; // 1007 = request rejected (e.g. unsupported voice): retrying will not help
+      finish(err);
+    });
   });
 }
 
@@ -115,17 +126,30 @@ export default async (req) => {
   if (text.length > MAX_CHARS) return json({ detail: `Text too long (max ${MAX_CHARS} per request)` }, 400);
   if (!/^[A-Za-z]{2,3}-[A-Za-z0-9-]+Neural$/.test(voice)) return json({ detail: 'Invalid voice' }, 400);
 
-  try {
-    const r = await synthesize({
-      text, voice,
-      rate: signed(clamp(body.rate, -50, 100), '%'),
-      pitch: signed(clamp(body.pitch, -50, 50), 'Hz'),
-      volume: signed(clamp(body.volume, -50, 50), '%'),
-    });
-    return json({ audio: r.audio.toString('base64'), cues: r.cues });
-  } catch (e) {
-    return json({ detail: `Synthesis failed: ${e.message}` }, 502);
+  const params = {
+    text, voice,
+    rate: signed(clamp(body.rate, -50, 100), '%'),
+    pitch: signed(clamp(body.pitch, -50, 50), 'Hz'),
+    volume: signed(clamp(body.volume, -50, 50), '%'),
+  };
+  // The service sometimes drops a connection before sending audio; retry while time allows
+  // (Netlify stops synchronous functions after 10 s).
+  const started = Date.now();
+  let lastErr;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const left = 9000 - (Date.now() - started);
+    if (left < 2500) break;
+    try {
+      const r = await synthesize(params, left);
+      return json({ audio: r.audio.toString('base64'), cues: r.cues });
+    } catch (e) {
+      lastErr = e;
+      console.error(`tts attempt ${attempt} failed: ${e.message}`);
+      if (!e.retryable && !/ECONNRESET|socket hang up|EAI_AGAIN/.test(e.message)) break;
+      await new Promise((r) => setTimeout(r, 300 * attempt));
+    }
   }
+  return json({ detail: `Synthesis failed: ${lastErr?.message || 'timed out'}` }, 502);
 };
 
 export const config = { path: '/api/tts' };

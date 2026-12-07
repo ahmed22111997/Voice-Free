@@ -3,9 +3,6 @@
   functions = "netlify/functions"
   command = ""
 
-[functions]
-  node_bundler = "esbuild"
-
 [[headers]]
   for = "/voices.json"
   [headers.values]
