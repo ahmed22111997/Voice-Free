@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voice free — تحويل النص إلى كلام مجاناً</title>
+  <meta name="description" content="Voice free: حوّل أي نص إلى صوت طبيعي مجاناً. أكثر من 300 صوت بأكثر من 70 لغة، تحميل MP3 وملفات ترجمة SRT وVTT، بدون تسجيل." />
+  <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+  <script>
+    (function () {
+      var s = {};
+      try { s = JSON.parse(localStorage.getItem('voicefree.v1') || '{}'); } catch (e) {}
+      var h = new Date().getHours();
+      var dark = s.theme ? s.theme === 'dark' : (h >= 18 || h < 6);
+      document.documentElement.classList.toggle('dark', dark);
+      var lang = s.ui || ((navigator.language || 'ar').startsWith('ar') ? 'ar' : 'en');
+      document.documentElement.lang = lang;
+      document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    })();
+  </script>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-in">
+      <a class="brand" href="/"><img src="/logo.svg" alt="" width="32" height="32" /><span>Voice free</span></a>
+      <nav class="nav">
+        <a href="#app" data-i18n="home"></a>
+        <a href="#tutorial" data-i18n="tutorial"></a>
+        <a href="#faq" data-i18n="faqShort"></a>
+      </nav>
+      <div class="top-actions">
+        <button id="langBtn" class="icon-btn" title="Language">EN</button>
+        <button id="themeBtn" class="icon-btn" aria-label="Theme"></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap" id="app">
+    <section class="hero">
+      <h1 data-i18n="appTitle"></h1>
+      <p data-i18n="appDesc"></p>
+    </section>
+
+    <div class="grid">
+      <!-- Voice settings -->
+      <aside class="card settings">
+        <h2 class="card-title" data-i18n="voiceSettings"></h2>
+
+        <label class="field">
+          <span data-i18n="voiceLanguage"></span>
+          <select id="localeSel"></select>
+        </label>
+
+        <div class="field">
+          <span data-i18n="gender"></span>
+          <div class="seg" id="genderSeg">
+            <button data-g="all" data-i18n="allGender"></button>
+            <button data-g="Female" data-i18n="female"></button>
+            <button data-g="Male" data-i18n="male"></button>
+          </div>
+        </div>
+
+        <label class="field">
+          <span data-i18n="voiceSearch"></span>
+          <input id="voiceSearch" type="search" data-i18n-ph="voiceSearchPlaceholder" />
+        </label>
+
+        <div class="voice-list" id="voiceList"><div class="muted pad" data-i18n="loading"></div></div>
+
+        <div class="field">
+          <div class="range-head"><span data-i18n="speed"></span><b id="rateVal">0%</b></div>
+          <input id="rate" type="range" min="-50" max="100" step="5" value="0" />
+        </div>
+        <div class="field">
+          <div class="range-head"><span data-i18n="pitch"></span><b id="pitchVal">0Hz</b></div>
+          <input id="pitch" type="range" min="-50" max="50" step="1" value="0" />
+        </div>
+        <div class="field">
+          <div class="range-head"><span data-i18n="volume"></span><b id="volumeVal">0%</b></div>
+          <input id="volume" type="range" min="-50" max="50" step="5" value="0" />
+        </div>
+        <button class="link-btn" id="resetBtn" data-i18n="reset"></button>
+
+        <label class="field">
+          <span data-i18n="outputFormat"></span>
+          <select id="formatSel"><option value="mp3">MP3</option><option value="wav">WAV</option></select>
+        </label>
+
+        <label class="switch">
+          <input type="checkbox" id="autoplay" checked />
+          <span class="slider"></span>
+          <span data-i18n="autoPlay"></span>
+        </label>
+      </aside>
+
+      <!-- Text + results -->
+      <section class="main-col">
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title" data-i18n="textInput"></h2>
+            <div class="head-actions">
+              <label class="btn ghost sm">
+                <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm-1 1.5L18.5 9H13zM12 18l-4-4h3v-4h2v4h3z"/></svg>
+                <span data-i18n="importFile"></span>
+                <input type="file" id="fileInput" accept=".txt,text/plain" hidden />
+              </label>
+              <button class="btn ghost sm" id="breakBtn" title="Ctrl+B">[break]</button>
+              <button class="btn ghost sm" id="clearText" data-i18n="clear"></button>
+            </div>
+          </div>
+          <textarea id="text" rows="10" dir="auto" data-i18n-ph="textPlaceholder"></textarea>
+          <div class="text-foot">
+            <span class="muted"><b id="charCount">0</b> <span data-i18n="characters"></span> · <b id="lineCount">0</b> <span data-i18n="lines"></span></span>
+            <span class="muted small" id="selVoiceLabel"></span>
+          </div>
+          <div class="actions">
+            <button class="btn secondary" id="previewBtn">
+              <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h2v-8H5v-1a7 7 0 0 1 14 0v1h-2v8h2a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9"/></svg>
+              <span data-i18n="previewAudio"></span>
+            </button>
+            <button class="btn primary" id="generateBtn">
+              <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M7 2v11h3v9l7-12h-4l4-8z"/></svg>
+              <span data-i18n="generate"></span>
+            </button>
+          </div>
+          <div class="progress hidden" id="progress"><div class="bar"></div><span id="progressText"></span></div>
+          <div class="alert hidden" id="alert"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title" data-i18n="result"></h2>
+            <button class="btn ghost sm danger" id="clearResults" data-i18n="clearResults"></button>
+          </div>
+          <div id="results"><div class="empty muted" data-i18n="noResult"></div></div>
+        </div>
+      </section>
+    </div>
+
+    <section class="card info" id="tutorial">
+      <div class="card-head">
+        <h2 class="card-title" data-i18n="usageSteps"></h2>
+        <button class="link-btn" id="toggleAll" data-i18n="expandAll"></button>
+      </div>
+      <div class="steps" id="steps"></div>
+    </section>
+
+    <section class="card info">
+      <h2 class="card-title" data-i18n="usageScenariosTitle"></h2>
+      <div class="scenarios" id="scenarios"></div>
+    </section>
+
+    <section class="card info" id="faq">
+      <h2 class="card-title" data-i18n="faqTitle"></h2>
+      <div class="faq" id="faqList"></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-in">
+      <div class="brand"><img src="/logo.svg" alt="" width="24" height="24" /><span>Voice free</span></div>
+      <p class="muted small" data-i18n="footerNote"></p>
+      <p class="muted small">© <span id="year"></span> Voice free</p>
+    </div>
+  </footer>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="/i18n.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
