@@ -38,6 +38,7 @@
   <script>
     const NAMES = { view: 'زيارات', view_app: 'فتح من التطبيق', generate: 'توليد', generate_dialog: 'توليد حوار', preview: 'معاينة',
       music: 'بموسيقى', import_txt: 'استيراد TXT', import_pdf: 'استيراد PDF', import_docx: 'استيراد Word', install: 'تثبيت التطبيق', audiobook: 'كتب صوتية' };
+    const LANG_NAMES = { ar: 'العربي', en: 'الإنجليزي', fr: 'الفرنساوي', es: 'الإسباني', tr: 'التركي', de: 'الألماني', pt: 'البرتغالي', id: 'الإندونيسي' };
     const $ = (id) => document.getElementById(id);
     $('key').value = sessionStorage.getItem('vf.stats') || '';
     $('f').onsubmit = async (e) => {
@@ -53,7 +54,7 @@
     };
     function render(days) {
       const dates = Object.keys(days).sort().reverse();
-      const total = {}, lang = { ar: 0, en: 0 };
+      const total = {}, lang = {};
       const perDay = dates.map((d) => {
         const row = {};
         for (const [k, v] of Object.entries(days[d])) {
@@ -67,7 +68,7 @@
       if (!cols.length) { $('out').innerHTML = '<p class="muted">مفيش بيانات لسه في الفترة دي.</p>'; return; }
       const kpi = (n, label) => `<div class="kpi"><b>${n.toLocaleString('ar-EG')}</b><span>${label}</span></div>`;
       $('out').innerHTML =
-        `<div class="kpis">${cols.map((k) => kpi(total[k], NAMES[k])).join('')}${kpi(lang.ar, 'زيارات الصفحة العربي')}${kpi(lang.en, 'زيارات الصفحة الإنجليزي')}</div>` +
+        `<div class="kpis">${cols.map((k) => kpi(total[k], NAMES[k])).join('')}${Object.entries(lang).sort((a, b) => b[1] - a[1]).map(([l, n]) => kpi(n, 'زيارات ' + (LANG_NAMES[l] || l))).join('')}</div>` +
         `<div class="table-scroll"><table><thead><tr><th>اليوم</th>${cols.map((k) => `<th>${NAMES[k]}</th>`).join('')}</tr></thead><tbody>` +
         perDay.map(([d, row]) => `<tr><td>${d}</td>${cols.map((k) => `<td>${row[k] || 0}</td>`).join('')}</tr>`).join('') +
         '</tbody></table></div>';

@@ -6,6 +6,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 
 const EVENTS = new Set(['view', 'view_app', 'generate', 'generate_dialog', 'preview', 'music',
   'import_txt', 'import_pdf', 'import_docx', 'install', 'audiobook']);
+const LANGS = new Set(['ar', 'en', 'fr', 'es', 'tr', 'de', 'pt', 'id']);
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 const day = (d = new Date()) => d.toISOString().slice(0, 10);
@@ -69,7 +70,7 @@ export default async (req, context) => {
     let b = {};
     try { b = JSON.parse(await req.text()); } catch {}
     if (!EVENTS.has(b.e)) return json({ ok: false }, 400);
-    await record(store, b.e, b.l === 'en' ? 'en' : 'ar');
+    await record(store, b.e, LANGS.has(b.l) ? b.l : 'ar');
     return json({ ok: true });
   }
   if (req.method === 'GET') {

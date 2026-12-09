@@ -1,7 +1,7 @@
 // Voice free service worker: makes the site installable and opens the interface fast.
 // App files: served from cache, refreshed in the background. Pages: network first, cache when offline.
 // The API (/api/*) is never cached.
-const CACHE = 'voicefree-v1';
+const CACHE = 'voicefree-v2';
 const SHELL = ['/', '/en/', '/app.js', '/i18n.js', '/style.css', '/logo.svg', '/voices.json', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -19,7 +19,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(fetch(req).then((res) => {
       if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
       return res;
-    }).catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match(url.pathname.startsWith('/en') ? '/en/' : '/'))));
+    }).catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match(/^\/(en|fr|es|tr|de|pt|id)\//.test(url.pathname) ? url.pathname.slice(0, 4) : '/'))));
     return;
   }
   e.respondWith(caches.open(CACHE).then(async (c) => {

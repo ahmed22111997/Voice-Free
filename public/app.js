@@ -7,7 +7,7 @@
   store.speakers ||= {};
 
   const state = {
-    ui: document.documentElement.lang === 'en' ? 'en' : 'ar',
+    ui: I18N[document.documentElement.lang] ? document.documentElement.lang : 'ar',
     voices: [], locale: store.locale || null, gender: store.gender || 'all',
     voice: store.voice || null, query: '', results: [],
     previewAudio: null, previewCtrl: null, sampleBtn: null,
@@ -46,8 +46,12 @@
     $('toggleAll').textContent = T(open ? 'collapseAll' : 'expandAll');
   };
 
-  // The language link goes to the other language's page; remember the choice
-  $('langBtn').addEventListener('click', () => { store.ui = state.ui === 'ar' ? 'en' : 'ar'; save(); });
+  // Language menu: each language has its own page; remember the choice and close the menu on outside clicks
+  $('langMenu')?.addEventListener('click', (e) => { const a = e.target.closest('a[hreflang]'); if (a) { store.ui = a.hreflang; save(); } });
+  document.addEventListener('click', (e) => { const m = $('langMenu'); if (m?.open && !m.contains(e.target)) m.open = false; });
+  // Default voice language for each interface language
+  const UI_LOCALE = { ar: 'ar-EG', en: 'en-US', fr: 'fr-FR', es: 'es-ES', tr: 'tr-TR', de: 'de-DE', pt: 'pt-BR', id: 'id-ID' };
+  const uiLocale = () => UI_LOCALE[state.ui] || 'en-US';
 
   // ---------- anonymous usage counts (no cookies, no IDs) ----------
   function track(e) {
@@ -218,7 +222,7 @@
     ta.value = T('dialogExampleText'); updCounts();
     // The example's first speaker is male and the second female: match voices to that
     const [male, female] = [...new Set(parseDialogue(ta.value).map((s) => s.speaker))];
-    const lang = (voiceById(state.voice)?.locale || (state.ui === 'ar' ? 'ar-EG' : 'en-US')).split('-')[0];
+    const lang = (voiceById(state.voice)?.locale || uiLocale()).split('-')[0];
     const pick = (g) => state.voices.find((v) => v.locale.startsWith(lang + '-') && v.gender === g && v.locale === voiceById(state.voice)?.locale)
       || state.voices.find((v) => v.locale.startsWith(lang + '-') && v.gender === g);
     if (male && pick('Male')) store.speakers[male] = pick('Male').id;
@@ -509,7 +513,7 @@
       return;
     }
     const locales = new Set(state.voices.map((v) => v.locale));
-    if (!state.locale || !locales.has(state.locale)) state.locale = state.ui === 'ar' ? 'ar-EG' : 'en-US';
+    if (!state.locale || !locales.has(state.locale)) state.locale = uiLocale();
     renderLocales(); renderVoices(); renderSpeakers();
   }
 
@@ -718,7 +722,7 @@
     if (dialogOn()) { const m = SPEAKER_RE.exec(own); if (m && isSpeakerName(m[1])) own = m[2]; }
     own = own.replace(BREAK_RE, ' ').slice(0, 160).trim();
     const lang = v.locale.slice(0, 2);
-    const text = own || (lang === 'ar' ? I18N.ar.sample : lang === 'en' ? I18N.en.sample : `${v.name}. Voice free.`);
+    const text = own || (I18N[lang]?.sample || `${v.name}. Voice free.`);
     runPreview(text, voiceId, btn);
   }
 
