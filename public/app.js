@@ -22,8 +22,6 @@
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
     document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = T(el.dataset.i18n); });
     document.querySelectorAll('[data-i18n-ph]').forEach((el) => { el.placeholder = T(el.dataset.i18nPh); });
-    $('langBtn').textContent = lang === 'ar' ? 'EN' : 'ع';
-    document.title = lang === 'ar' ? 'Voice free — تحويل النص إلى كلام مجاناً' : 'Voice free — Free Text to Speech Online';
     renderInfo();
     if (state.voices.length) { renderLocales(); renderVoices(); renderSpeakers(); }
     renderDict(); renderMusic();
@@ -48,10 +46,17 @@
     $('toggleAll').textContent = T(open ? 'collapseAll' : 'expandAll');
   };
 
-  $('langBtn').onclick = () => {
-    state.ui = state.ui === 'ar' ? 'en' : 'ar';
-    store.ui = state.ui; save(); applyI18n();
-  };
+  // The language link goes to the other language's page; remember the choice
+  $('langBtn').addEventListener('click', () => { store.ui = state.ui === 'ar' ? 'en' : 'ar'; save(); });
+
+  // ---------- anonymous usage counts (no cookies, no IDs) ----------
+  function track(e) {
+    try {
+      const body = JSON.stringify({ e, l: state.ui });
+      if (!navigator.sendBeacon?.('/api/stats', new Blob([body], { type: 'application/json' })))
+        fetch('/api/stats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+    } catch {}
+  }
 
   // ---------- theme ----------
   const sun = '<svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 7a5 5 0 1 0 0 10a5 5 0 0 0 0-10M11 1h2v3h-2zm0 19h2v3h-2zM3.5 4.9l1.4-1.4l2.1 2.1l-1.4 1.4zm13 13l1.4-1.4l2.1 2.1l-1.4 1.4zM1 11h3v2H1zm19 0h3v2h-3zM3.5 19.1l2.1-2.1L7 18.4l-2.1 2.1zm13-13l2.1-2.1l1.4 1.4L17.9 7.5z"/></svg>';
@@ -269,6 +274,8 @@
       try {
         const res = await fetch('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal });
         const j = await res.json().catch(() => ({}));
+        if (res.status === 429) { const e = new Error(T('rateLimited')); e.fatal = true; throw e; }
+        if (res.status === 403) { const e = new Error(T('forbidden')); e.fatal = true; throw e; }
         if (!res.ok) throw new Error(j.detail || `HTTP ${res.status}`);
         const bin = atob(j.audio); const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -276,6 +283,8 @@
         return { bytes, cues: j.cues || [] };
       } catch (e) {
         if (e.name === 'AbortError') throw e;
+        if (e.fatal) throw e;
+        if (!navigator.onLine) throw new Error(T('offline'));
         lastErr = e;
         if (/Invalid voice|too long|empty/.test(e.message)) break;
         await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
@@ -651,7 +660,7 @@
       else if (ext === 'docx') txt = await readDocx(await f.arrayBuffer());
       else { toast(T('unsupportedFile')); return; }
       if (txt.length > 100000) { toast(T('fileTooBig')); return; }
-      ta.value = txt; updCounts(); toast(T('imported'));
+      ta.value = txt; updCounts(); toast(T('imported')); track('import_' + (ext === 'docx' ? 'docx' : ext === 'pdf' ? 'pdf' : 'txt'));
     } catch (err) {
       console.error(err); toast(T('fileReadError'));
     } finally { busy.classList.add('hidden'); }
@@ -691,6 +700,7 @@
     const text = ta.value.trim();
     if (!text) return showError(T('textRequired'));
     runPreview(text.slice(0, 3000), undefined);
+    track('preview');
   };
   function playSample(voiceId, btn) {
     if (state.sampleBtn === btn) { stopPreview(); return; }
@@ -712,6 +722,8 @@
     const text = ta.value.trim();
     if (!text) return showError(T('textRequired'));
     generating = true;
+    track(dialogOn() ? 'generate_dialog' : 'generate');
+    if (state.music) track('music');
     const btn = $('generateBtn'); btn.disabled = true;
     btn.querySelector('span').textContent = T('generating');
     $('progress').classList.remove('hidden');
@@ -839,8 +851,22 @@
     state.results = []; renderResults(); db.clear().catch(() => {});
   };
 
+  // ---------- install as app (PWA) ----------
+  let installEvt = null;
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('installBtn').classList.remove('hidden'); });
+  $('installBtn').onclick = async () => {
+    if (!installEvt) return;
+    installEvt.prompt();
+    await installEvt.userChoice.catch(() => {});
+    installEvt = null; $('installBtn').classList.add('hidden');
+  };
+  window.addEventListener('appinstalled', () => { $('installBtn').classList.add('hidden'); toast(T('installed')); track('install'); });
+  if ('serviceWorker' in navigator && location.protocol === 'https:')
+    window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+
   $('year').textContent = new Date().getFullYear();
   applyI18n();
+  track(new URLSearchParams(location.search).get('source') === 'pwa' ? 'view_app' : 'view');
   loadVoices();
   loadHistory();
 })();

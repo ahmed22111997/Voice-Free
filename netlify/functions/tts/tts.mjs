@@ -18,8 +18,8 @@ const HEADERS = {
   'Accept-Language': 'en-US,en;q=0.9',
 };
 
-const json = (body, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+const json = (body, status = 200, extra = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...extra } });
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(v) || 0)));
 const signed = (n, unit) => `${n >= 0 ? '+' : ''}${n}${unit}`;
@@ -128,8 +128,33 @@ export function synthesize({ text, voice, rate, pitch, volume }, timeoutMs = 900
   });
 }
 
-export default async (req) => {
+// ---------- abuse protection ----------
+// 1) Only pages of this site may call the API (browsers always send Origin on a POST fetch).
+// 2) A per-IP limit kept in this function instance's memory (a best-effort first line;
+//    Netlify's own rate limit in `config` below applies across all instances).
+const PER_MINUTE = 90;
+const hits = new Map(); // ip -> [windowStart, count]
+function allowedOrigin(req) {
+  const origin = req.headers.get('origin') || req.headers.get('referer');
+  if (!origin) return false;
+  let host;
+  try { host = new URL(origin).hostname; } catch { return false; }
+  const own = new URL(req.url).hostname;
+  return host === own || host === 'localhost' || host === '127.0.0.1';
+}
+function overLimit(ip) {
+  const now = Date.now();
+  if (hits.size > 5000) for (const [k, [t]] of hits) if (now - t > 60000) hits.delete(k);
+  const h = hits.get(ip);
+  if (!h || now - h[0] > 60000) { hits.set(ip, [now, 1]); return false; }
+  return ++h[1] > PER_MINUTE;
+}
+
+export default async (req, context) => {
   if (req.method !== 'POST') return json({ detail: 'Method not allowed' }, 405);
+  if (!allowedOrigin(req)) return json({ detail: 'Forbidden' }, 403);
+  const ip = context?.ip || req.headers.get('x-nf-client-connection-ip') || 'unknown';
+  if (overLimit(ip)) return json({ detail: 'Too many requests' }, 429, { 'Retry-After': '60' });
   let body;
   try { body = await req.json(); } catch { return json({ detail: 'Invalid JSON' }, 400); }
   const text = String(body.text || '').trim();
@@ -169,4 +194,8 @@ export default async (req) => {
   return json({ detail: `Synthesis failed: ${lastErr?.message || 'timed out'}` }, 502);
 };
 
-export const config = { path: '/api/tts' };
+export const config = {
+  path: '/api/tts',
+  // Netlify rate limit, counted per visitor IP on this domain: requests above it get HTTP 429.
+  rateLimit: { windowLimit: 120, windowSize: 60, aggregateBy: ['ip', 'domain'] },
+};

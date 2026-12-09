@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Voice free — الإحصائيات</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <script>if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.classList.add('dark');</script>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .stats-wrap { max-width: 920px; margin: 32px auto; padding: 0 16px; }
+    .stats-wrap form { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0; }
+    .stats-wrap input, .stats-wrap select { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--card); color: var(--text); font: inherit; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 16px 0; }
+    .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
+    .kpi b { display: block; font-size: 1.6rem; }
+    .kpi span { color: var(--muted); font-size: .85rem; }
+    table { width: 100%; border-collapse: collapse; background: var(--card); border-radius: 14px; overflow: hidden; font-size: .9rem; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: center; font-variant-numeric: tabular-nums; }
+    th { color: var(--muted); font-weight: 600; }
+    .table-scroll { overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <main class="stats-wrap">
+    <a href="/" class="muted small">← Voice free</a>
+    <h1>الإحصائيات</h1>
+    <p class="muted small">أعداد مجهولة فقط: مفيش كوكيز ولا معرّفات ولا عناوين IP محفوظة.</p>
+    <form id="f">
+      <input id="key" type="password" placeholder="كلمة السر (STATS_KEY)" autocomplete="current-password" required>
+      <select id="days"><option value="7">آخر 7 أيام</option><option value="30" selected>آخر 30 يوم</option><option value="90">آخر 90 يوم</option></select>
+      <button class="btn primary" type="submit">عرض</button>
+    </form>
+    <p id="msg" class="muted"></p>
+    <div id="out"></div>
+  </main>
+  <script>
+    const NAMES = { view: 'زيارات', view_app: 'فتح من التطبيق', generate: 'توليد', generate_dialog: 'توليد حوار', preview: 'معاينة',
+      music: 'بموسيقى', import_txt: 'استيراد TXT', import_pdf: 'استيراد PDF', import_docx: 'استيراد Word', install: 'تثبيت التطبيق' };
+    const $ = (id) => document.getElementById(id);
+    $('key').value = sessionStorage.getItem('vf.stats') || '';
+    $('f').onsubmit = async (e) => {
+      e.preventDefault();
+      $('msg').textContent = 'جاري التحميل…'; $('out').innerHTML = '';
+      try {
+        const r = await fetch('/api/stats?days=' + $('days').value, { headers: { 'x-stats-key': $('key').value } });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(r.status === 401 ? 'كلمة السر غلط' : (j.detail || 'HTTP ' + r.status));
+        sessionStorage.setItem('vf.stats', $('key').value);
+        render(j.days); $('msg').textContent = '';
+      } catch (err) { $('msg').textContent = err.message; }
+    };
+    function render(days) {
+      const dates = Object.keys(days).sort().reverse();
+      const total = {}, lang = { ar: 0, en: 0 };
+      const perDay = dates.map((d) => {
+        const row = {};
+        for (const [k, v] of Object.entries(days[d])) {
+          const [ev, l] = k.split('~');
+          row[ev] = (row[ev] || 0) + v; total[ev] = (total[ev] || 0) + v;
+          if (ev === 'view' || ev === 'view_app') lang[l] = (lang[l] || 0) + v;
+        }
+        return [d, row];
+      });
+      const cols = Object.keys(NAMES).filter((k) => total[k]);
+      if (!cols.length) { $('out').innerHTML = '<p class="muted">مفيش بيانات لسه في الفترة دي.</p>'; return; }
+      const kpi = (n, label) => `<div class="kpi"><b>${n.toLocaleString('ar-EG')}</b><span>${label}</span></div>`;
+      $('out').innerHTML =
+        `<div class="kpis">${cols.map((k) => kpi(total[k], NAMES[k])).join('')}${kpi(lang.ar, 'زيارات الصفحة العربي')}${kpi(lang.en, 'زيارات الصفحة الإنجليزي')}</div>` +
+        `<div class="table-scroll"><table><thead><tr><th>اليوم</th>${cols.map((k) => `<th>${NAMES[k]}</th>`).join('')}</tr></thead><tbody>` +
+        perDay.map(([d, row]) => `<tr><td>${d}</td>${cols.map((k) => `<td>${row[k] || 0}</td>`).join('')}</tr>`).join('') +
+        '</tbody></table></div>';
+    }
+  </script>
+</body>
+</html>

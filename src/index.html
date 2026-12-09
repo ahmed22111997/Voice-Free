@@ -1,11 +1,9 @@
 <!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="{{LANG}}" dir="{{DIR}}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Voice free — تحويل النص إلى كلام مجاناً</title>
-  <meta name="description" content="Voice free: حوّل أي نص إلى صوت طبيعي مجاناً. أكثر من 300 صوت بأكثر من 70 لغة، تحميل MP3 وملفات ترجمة SRT وVTT، بدون تسجيل." />
-  <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+{{HEAD}}
   <script>
     (function () {
       var s = {};
@@ -13,9 +11,6 @@
       var h = new Date().getHours();
       var dark = s.theme ? s.theme === 'dark' : (h >= 18 || h < 6);
       document.documentElement.classList.toggle('dark', dark);
-      var lang = s.ui || ((navigator.language || 'ar').startsWith('ar') ? 'ar' : 'en');
-      document.documentElement.lang = lang;
-      document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
     })();
   </script>
   <link rel="stylesheet" href="/style.css" />
@@ -23,14 +18,15 @@
 <body>
   <header class="topbar">
     <div class="wrap topbar-in">
-      <a class="brand" href="/"><img src="/logo.svg" alt="" width="32" height="32" /><span>Voice free</span></a>
+      <a class="brand" href="{{HOME}}"><img src="/logo.svg" alt="" width="32" height="32" /><span>Voice free</span></a>
       <nav class="nav">
-        <a href="#app" data-i18n="home"></a>
-        <a href="#tutorial" data-i18n="tutorial"></a>
-        <a href="#faq" data-i18n="faqShort"></a>
+        <a href="{{HOME}}#app" data-i18n="home"></a>
+        <a href="{{HOME}}#tutorial" data-i18n="tutorial"></a>
+        <a href="{{HOME}}#faq" data-i18n="faqShort"></a>
       </nav>
       <div class="top-actions">
-        <button id="langBtn" class="icon-btn" title="Language">EN</button>
+        <button id="installBtn" class="icon-btn install hidden" type="button"><svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M5 20h14v-2H5zm7-3l6-6h-4V3h-4v8H6z"/></svg><span data-i18n="installApp"></span></button>
+        <a id="langBtn" class="icon-btn" href="{{ALT_URL}}" hreflang="{{ALT_LANG}}" lang="{{ALT_LANG}}" title="{{ALT_TITLE}}">{{ALT_LABEL}}</a>
         <button id="themeBtn" class="icon-btn" aria-label="Theme"></button>
       </div>
     </div>
@@ -212,11 +208,13 @@
     <div class="wrap footer-in">
       <div class="brand"><img src="/logo.svg" alt="" width="24" height="24" /><span>Voice free</span></div>
       <p class="muted small" data-i18n="footerNote"></p>
-      <p class="muted small">© <span id="year"></span> Voice free</p>
+      <nav class="footer-links"><a href="{{PRIVACY_URL}}" data-i18n="privacyPolicy"></a><a href="{{TERMS_URL}}" data-i18n="termsOfUse"></a><a href="{{ALT_URL}}" lang="{{ALT_LANG}}">{{ALT_NAME}}</a></nav>
+      <p class="muted small">© <span id="year">{{YEAR}}</span> Voice free</p>
     </div>
   </footer>
 
   <div class="toast hidden" id="toast"></div>
+{{JSONLD}}
   <script src="/i18n.js"></script>
   <script src="/app.js"></script>
 </body>
