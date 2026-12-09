@@ -24,7 +24,7 @@
     document.querySelectorAll('[data-i18n-ph]').forEach((el) => { el.placeholder = T(el.dataset.i18nPh); });
     renderInfo();
     if (state.voices.length) { renderLocales(); renderVoices(); renderSpeakers(); }
-    renderDict(); renderMusic();
+    renderDict(); renderMusic(); renderBook();
     renderResults();
     setPreviewLabel();
   }
@@ -269,12 +269,16 @@
 
   async function callApi(text, voice, signal) {
     const body = JSON.stringify({ text, voice, rate: +$('rate').value, pitch: +$('pitch').value, volume: +$('volume').value });
-    let lastErr;
+    let lastErr, waits = 0;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const res = await fetch('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal });
         const j = await res.json().catch(() => ({}));
-        if (res.status === 429) { const e = new Error(T('rateLimited')); e.fatal = true; throw e; }
+        if (res.status === 429) {
+          // audiobook mode waits for the limit to reset instead of failing
+          if (state.waitOn429 && waits < 10) { waits++; state.onLimitWait?.(); await sleep(60000, signal); attempt--; continue; }
+          const e = new Error(T('rateLimited')); e.fatal = true; throw e;
+        }
         if (res.status === 403) { const e = new Error(T('forbidden')); e.fatal = true; throw e; }
         if (!res.ok) throw new Error(j.detail || `HTTP ${res.status}`);
         const bin = atob(j.audio); const bytes = new Uint8Array(bin.length);
@@ -292,6 +296,11 @@
     }
     throw new Error(T('failed') + ': ' + lastErr.message);
   }
+
+  const sleep = (ms, signal) => new Promise((res, rej) => {
+    const t = setTimeout(res, ms);
+    signal?.addEventListener('abort', () => { clearTimeout(t); rej(new DOMException('Aborted', 'AbortError')); }, { once: true });
+  });
 
   function ts(sec, sep) {
     let ms = Math.round(sec * 1000);
@@ -659,7 +668,7 @@
       else if (ext === 'pdf') { txt = await readPdf(await f.arrayBuffer()); if (!txt.trim()) { toast(T('pdfNoText')); return; } }
       else if (ext === 'docx') txt = await readDocx(await f.arrayBuffer());
       else { toast(T('unsupportedFile')); return; }
-      if (txt.length > 100000) { toast(T('fileTooBig')); return; }
+      if (txt.length > 1000000) { toast(T('fileTooBig')); return; }
       ta.value = txt; updCounts(); toast(T('imported')); track('import_' + (ext === 'docx' ? 'docx' : ext === 'pdf' ? 'pdf' : 'txt'));
     } catch (err) {
       console.error(err); toast(T('fileReadError'));
@@ -849,6 +858,181 @@
   $('clearResults').onclick = () => {
     state.results.forEach((r) => URL.revokeObjectURL(r.url));
     state.results = []; renderResults(); db.clear().catch(() => {});
+  };
+
+
+  // ---------- audiobook mode ----------
+  const book = { source: '', parts: [], running: false, ctrl: null };
+  const STRONG_HEAD = 'chapter|chapitre|cap[ií]tulo|kapitel|b[öo]l[üu]m|bab|глава|الفصل|فصل|الباب';
+  const WEAK_HEAD = 'part|partie|parte|teil|kısım|bagian|الجزء|الحلقة';
+  const HEADING_RE = new RegExp(`^\\s*(?:#{1,3}\\s+\\S.*|(?:${STRONG_HEAD})\\s+\\S.*|(?:${WEAK_HEAD})\\s+(?:\\p{N}+|[IVXLC]+)\\b.*)$`, 'iu');
+  const SEP_RE = /^\s*(?:-{3,}|\*{3,}|={3,})\s*$/;
+  const isHeading = (line) => line.trim().length <= 80 && HEADING_RE.test(line) && !/[.!?؟،,;:]\s*$/.test(line.trim());
+
+  function bySize(text, size, title = '') {
+    const out = []; let cur = '';
+    const push = () => { if (cur.trim()) out.push({ title: out.length || !title ? '' : title, text: cur.trim() }); cur = ''; };
+    for (const para of text.split(/\n\s*\n/)) {
+      const pieces = para.length > size * 1.5 ? para.split(/(?<=[.!?؟。])\s+/) : [para];
+      for (const piece of pieces) {
+        if (cur && cur.length + piece.length > size) push();
+        cur += (cur ? (pieces.length > 1 ? ' ' : '\n\n') : '') + piece;
+      }
+    }
+    push();
+    if (title && out[0]) out[0].title = title;
+    return out;
+  }
+  function splitBook(text, mode) {
+    if (mode !== 'auto') return bySize(text, +mode);
+    const parts = []; let cur = { title: '', lines: [] };
+    const flush = () => { const body = cur.lines.join('\n').trim(); if (body) parts.push({ title: cur.title, text: body }); };
+    for (const line of text.split(/\r?\n/)) {
+      if (SEP_RE.test(line)) { flush(); cur = { title: '', lines: [] }; continue; }
+      if (isHeading(line)) { flush(); const t = line.replace(/^\s*#+\s*/, '').trim(); cur = { title: t, lines: [t] }; continue; }
+      cur.lines.push(line);
+    }
+    flush();
+    if (parts.length < 2) return bySize(text, 6000);
+    return parts.flatMap((p) => (p.text.length > 20000 ? bySize(p.text, 6000, p.title) : [p]));
+  }
+
+  const fill = (s, o) => s.replace(/\{(\w+)\}/g, (m, k) => (k in o ? o[k] : m));
+  const bookStatus = (msg) => { $('bookStatus').textContent = msg || ''; };
+  function renderBook() {
+    const n = book.parts.length;
+    $('bookState').textContent = n ? fill(T('bookParts'), { n }) : '';
+    $('bookActions').classList.toggle('hidden', !n);
+    $('bookList').innerHTML = book.parts.map((p, i) => {
+      const st = p.status === 'working' ? fill(T('bookWorking'), { p: p.prog || '' }) : p.status === 'done' ? T('bookDone') + ' · ' + fmtDur(p.duration)
+        : p.status === 'error' ? T('bookFailed') : T('bookWaiting');
+      return `<div class="book-item ${p.status}" id="book-${i}"><span class="n">${String(i + 1).padStart(2, '0')}</span>
+        <span class="t" dir="auto" title="${esc(p.err || '')}">${esc(p.title || fill(T('bookChapter'), { n: i + 1 }))} <span class="muted small">· ${fill(T('bookChars'), { n: p.text.length.toLocaleString(state.ui) })}</span></span>
+        <span class="st">${esc(st)}</span>${p.url ? `<audio controls preload="none" src="${p.url}"></audio>` : ''}</div>`;
+    }).join('');
+    const done = book.parts.filter((p) => p.status === 'done').length;
+    $('bookZip').disabled = !done || book.running;
+    $('bookGo').textContent = T(done && done < n ? 'bookResume' : 'bookGenerateAll');
+    $('bookGo').classList.toggle('hidden', book.running || (n > 0 && done === n));
+    $('bookStop').classList.toggle('hidden', !book.running);
+    $('bookSplit').disabled = $('bookClear').disabled = book.running;
+  }
+  function clearBook() {
+    book.parts.forEach((p) => p.url && URL.revokeObjectURL(p.url));
+    book.parts = []; book.source = ''; bookStatus(''); renderBook();
+  }
+  $('bookSplit').onclick = () => {
+    showError('');
+    const text = ta.value.trim();
+    if (!text) return showError(T('textRequired'));
+    clearBook();
+    book.source = text;
+    book.parts = splitBook(text, $('bookMode').value).map((p) => ({ ...p, status: 'waiting' }));
+    bookStatus(T('bookMp3Only'));
+    renderBook();
+  };
+  $('bookClear').onclick = clearBook;
+  $('bookStop').onclick = () => book.ctrl?.abort();
+  $('bookGo').onclick = async () => {
+    if (book.running) return;
+    showError('');
+    if (!state.voice) return showError(T('chooseVoice'));
+    if (ta.value.trim() !== book.source) return bookStatus(T('bookTextChanged'));
+    book.running = true; book.ctrl = new AbortController(); state.waitOn429 = true;
+    state.onLimitWait = () => bookStatus(T('bookLimitWait'));
+    track('audiobook');
+    renderBook();
+    const n = book.parts.length;
+    try {
+      for (let i = 0; i < n; i++) {
+        const p = book.parts[i];
+        if (p.status === 'done') continue;
+        p.status = 'working'; p.prog = ''; p.err = '';
+        renderBook();
+        bookStatus(fill(T('bookProgress'), { i: i + 1, n }));
+        document.getElementById('book-' + i)?.scrollIntoView({ block: 'nearest' });
+        try {
+          const r = await synth(p.text, {
+            signal: book.ctrl.signal,
+            onProgress: (d, m) => {
+              p.prog = m > 1 ? `${d}/${m}` : '';
+              const st = document.querySelector(`#book-${i} .st`); if (st) st.textContent = fill(T('bookWorking'), { p: p.prog });
+              bookStatus(fill(T('bookProgress'), { i: i + 1, n }));
+            },
+          });
+          Object.assign(p, { status: 'done', blob: r.blob, cues: r.cues, duration: r.duration, url: URL.createObjectURL(r.blob) });
+        } catch (e) {
+          if (e.name === 'AbortError') { p.status = 'waiting'; throw e; }
+          p.status = 'error'; p.err = e.message;
+        }
+        renderBook();
+      }
+      const done = book.parts.filter((p) => p.status === 'done').length;
+      bookStatus(fill(T(done === n ? 'bookAllDone' : 'bookSomeFailed'), { d: done, n }));
+    } catch (e) {
+      if (e.name === 'AbortError') bookStatus(T('bookStopped')); else showError(e.message);
+    } finally {
+      book.running = false; state.waitOn429 = false; state.onLimitWait = null;
+      renderBook();
+    }
+  };
+
+  // ZIP without compression (MP3 doesn't compress); UTF-8 file names
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+    return t;
+  })();
+  function crc32(u8) { let c = 0xffffffff; for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+  async function makeZip(files) {
+    const enc = new TextEncoder(), parts = [], central = [];
+    const d = new Date();
+    const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+    const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+    let offset = 0;
+    for (const f of files) {
+      const data = typeof f.data === 'string' ? enc.encode(f.data) : new Uint8Array(await f.data.arrayBuffer());
+      const name = enc.encode(f.name), crc = crc32(data);
+      const h = new DataView(new ArrayBuffer(30));
+      h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true);
+      h.setUint16(10, time, true); h.setUint16(12, date, true); h.setUint32(14, crc, true);
+      h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true);
+      const c = new DataView(new ArrayBuffer(46));
+      c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
+      c.setUint16(12, time, true); c.setUint16(14, date, true); c.setUint32(16, crc, true);
+      c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, name.length, true);
+      c.setUint32(42, offset, true);
+      parts.push(h, name, data); central.push(c, name);
+      offset += 30 + name.length + data.length;
+      await new Promise((r) => setTimeout(r));
+    }
+    const size = central.reduce((a, x) => a + x.byteLength, 0);
+    const e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+    e.setUint32(12, size, true); e.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, e], { type: 'application/zip' });
+  }
+  $('bookZip').onclick = async () => {
+    const done = book.parts.map((p, i) => ({ p, i })).filter(({ p }) => p.status === 'done');
+    if (!done.length) return;
+    $('bookZip').disabled = true; bookStatus(T('bookZipping'));
+    try {
+      const safe = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+      const files = [], m3u = ['#EXTM3U'];
+      for (const { p, i } of done) {
+        const base = `${String(i + 1).padStart(2, '0')} - ${safe(p.title || fill(T('bookChapter'), { n: i + 1 }))}`;
+        files.push({ name: base + '.mp3', data: p.blob });
+        if (p.cues?.length) files.push({ name: base + '.srt', data: makeSrt(p.cues) });
+        m3u.push(`#EXTINF:${Math.round(p.duration)},${base}`, base + '.mp3');
+      }
+      files.push({ name: 'playlist.m3u', data: m3u.join('\n') + '\n' });
+      const zip = await makeZip(files);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(zip); a.download = `voicefree-audiobook-${new Date().toISOString().slice(0, 10)}.zip`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      bookStatus('');
+    } finally { $('bookZip').disabled = false; }
   };
 
   // ---------- install as app (PWA) ----------

@@ -173,6 +173,32 @@
               <audio id="musicPreview" controls class="hidden"></audio>
             </div>
           </details>
+
+          <details class="tool" id="bookTool">
+            <summary><span class="tool-ic">📚</span><div><b data-i18n="bookTitle"></b><small data-i18n="bookSub"></small></div><span class="count" id="bookState"></span></summary>
+            <div class="tool-body">
+              <p class="muted small" data-i18n="bookHint"></p>
+              <div class="book-controls">
+                <label class="small"><span data-i18n="bookSplitBy"></span>
+                  <select id="bookMode">
+                    <option value="auto" data-i18n="bookAuto"></option>
+                    <option value="3000" data-i18n="bookEvery3"></option>
+                    <option value="6000" data-i18n="bookEvery6"></option>
+                    <option value="12000" data-i18n="bookEvery12"></option>
+                  </select>
+                </label>
+                <button class="btn secondary sm" id="bookSplit" data-i18n="bookSplit"></button>
+              </div>
+              <div id="bookList" class="book-list"></div>
+              <div class="book-actions hidden" id="bookActions">
+                <button class="btn primary sm" id="bookGo" data-i18n="bookGenerateAll"></button>
+                <button class="btn ghost sm hidden" id="bookStop" data-i18n="bookStop"></button>
+                <button class="btn secondary sm" id="bookZip" data-i18n="bookZip" disabled></button>
+                <button class="btn ghost sm danger" id="bookClear" data-i18n="bookClear"></button>
+              </div>
+              <p class="muted small" id="bookStatus"></p>
+            </div>
+          </details>
         </div>
 
         <div class="card">

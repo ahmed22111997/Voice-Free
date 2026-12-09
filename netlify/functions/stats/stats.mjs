@@ -5,7 +5,7 @@ import { getStore } from '@netlify/blobs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 
 const EVENTS = new Set(['view', 'view_app', 'generate', 'generate_dialog', 'preview', 'music',
-  'import_txt', 'import_pdf', 'import_docx', 'install']);
+  'import_txt', 'import_pdf', 'import_docx', 'install', 'audiobook']);
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 const day = (d = new Date()) => d.toISOString().slice(0, 10);
