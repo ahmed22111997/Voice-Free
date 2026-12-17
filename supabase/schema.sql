@@ -1,5 +1,7 @@
 -- Voice free — Supabase setup. Run once: Supabase dashboard → SQL Editor → New query → paste → Run.
 -- Safe to run again: it only creates what is missing and replaces functions/policies.
+-- Works on a project that already has a "profiles" table (e.g. from a Supabase template): missing
+-- columns are added, and that table's old access rules are replaced by the ones below.
 
 -- ---------- plans ----------
 -- Each account has a plan. Free accounts have limits; paid plans are set later by the payment
@@ -21,6 +23,23 @@ create table if not exists public.profiles (
   plan text not null default 'free' references public.plans(id),
   created_at timestamptz not null default now()
 );
+alter table public.profiles add column if not exists email text;
+alter table public.profiles add column if not exists plan text not null default 'free' references public.plans(id);
+alter table public.profiles add column if not exists created_at timestamptz not null default now();
+
+-- The plan can only be changed by the server (service key) or from the dashboard, never from the browser
+create or replace function public.protect_plan() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if current_user in ('anon', 'authenticated') then
+    if tg_op = 'INSERT' and new.plan is distinct from 'free' then raise exception 'PLAN_READ_ONLY'; end if;
+    if tg_op = 'UPDATE' and new.plan is distinct from old.plan then raise exception 'PLAN_READ_ONLY'; end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists profiles_protect_plan on public.profiles;
+create trigger profiles_protect_plan before insert or update on public.profiles
+  for each row execute function public.protect_plan();
 
 -- create a profile for every new account
 create or replace function public.handle_new_user() returns trigger
@@ -34,6 +53,7 @@ create trigger on_auth_user_created after insert on auth.users
   for each row execute function public.handle_new_user();
 -- accounts made before this script ran
 insert into public.profiles (id, email) select id, email from auth.users on conflict (id) do nothing;
+update public.profiles p set email = u.email from auth.users u where u.id = p.id and p.email is null;
 
 -- ---------- projects ----------
 create table if not exists public.projects (
@@ -55,6 +75,23 @@ create table if not exists public.projects (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+-- in case a "projects" table already existed: add any missing columns
+alter table public.projects add column if not exists user_id uuid default auth.uid() references auth.users on delete cascade;
+alter table public.projects add column if not exists title text not null default '';
+alter table public.projects add column if not exists text text not null default '';
+alter table public.projects add column if not exists voice text;
+alter table public.projects add column if not exists locale text;
+alter table public.projects add column if not exists settings jsonb not null default '{}'::jsonb;
+alter table public.projects add column if not exists cues jsonb not null default '[]'::jsonb;
+alter table public.projects add column if not exists audio_path text;
+alter table public.projects add column if not exists ext text;
+alter table public.projects add column if not exists size bigint not null default 0;
+alter table public.projects add column if not exists duration real not null default 0;
+alter table public.projects add column if not exists dialog boolean not null default false;
+alter table public.projects add column if not exists music boolean not null default false;
+alter table public.projects add column if not exists speakers jsonb not null default '[]'::jsonb;
+alter table public.projects add column if not exists created_at timestamptz not null default now();
+alter table public.projects add column if not exists updated_at timestamptz not null default now();
 create index if not exists projects_user_created on public.projects (user_id, created_at desc);
 
 -- plan limits, checked by the database so they cannot be skipped from the browser
@@ -88,6 +125,17 @@ create trigger projects_limits before insert or update on public.projects
 alter table public.plans enable row level security;
 alter table public.profiles enable row level security;
 alter table public.projects enable row level security;
+
+-- remove every older rule on these tables (a template's "everyone can see profiles" or
+-- "users can update their profile" would expose emails or let users change their own plan)
+do $$
+declare r record;
+begin
+  for r in select policyname, tablename from pg_policies
+           where schemaname = 'public' and tablename in ('plans', 'profiles', 'projects') loop
+    execute format('drop policy if exists %I on public.%I', r.policyname, r.tablename);
+  end loop;
+end $$;
 
 drop policy if exists "plans are readable" on public.plans;
 create policy "plans are readable" on public.plans for select using (true);
