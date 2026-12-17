@@ -1,0 +1,123 @@
+-- Voice free — Supabase setup. Run once: Supabase dashboard → SQL Editor → New query → paste → Run.
+-- Safe to run again: it only creates what is missing and replaces functions/policies.
+
+-- ---------- plans ----------
+-- Each account has a plan. Free accounts have limits; paid plans are set later by the payment
+-- webhook (with the service key). Users can read their plan but never change it.
+create table if not exists public.plans (
+  id text primary key,
+  max_projects int,          -- null = unlimited
+  max_storage_mb int         -- null = unlimited
+);
+insert into public.plans (id, max_projects, max_storage_mb) values
+  ('free', 20, 100),
+  ('pro', null, 5000)
+on conflict (id) do nothing;
+
+-- ---------- profiles ----------
+create table if not exists public.profiles (
+  id uuid primary key references auth.users on delete cascade,
+  email text,
+  plan text not null default 'free' references public.plans(id),
+  created_at timestamptz not null default now()
+);
+
+-- create a profile for every new account
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profiles (id, email) values (new.id, new.email) on conflict (id) do nothing;
+  return new;
+end $$;
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.handle_new_user();
+-- accounts made before this script ran
+insert into public.profiles (id, email) select id, email from auth.users on conflict (id) do nothing;
+
+-- ---------- projects ----------
+create table if not exists public.projects (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  title text not null default '',
+  text text not null,
+  voice text,                 -- voice id, or the speakers' names for a dialogue
+  locale text,
+  settings jsonb not null default '{}'::jsonb,   -- rate, pitch, volume, dialogue voices…
+  cues jsonb not null default '[]'::jsonb,       -- subtitles [[start, end, text, speaker?]]
+  audio_path text,            -- file in the "audio" storage bucket: <user id>/<project id>.<ext>
+  ext text,
+  size bigint not null default 0,
+  duration real not null default 0,
+  dialog boolean not null default false,
+  music boolean not null default false,
+  speakers jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists projects_user_created on public.projects (user_id, created_at desc);
+
+-- plan limits, checked by the database so they cannot be skipped from the browser
+create or replace function public.check_project_limits() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  p public.plans;
+  n int;
+  used bigint;
+begin
+  select pl.* into p from public.profiles pr join public.plans pl on pl.id = pr.plan where pr.id = new.user_id;
+  if p.id is null then select * into p from public.plans where id = 'free'; end if;
+  if tg_op = 'INSERT' and p.max_projects is not null then
+    select count(*) into n from public.projects where user_id = new.user_id;
+    if n >= p.max_projects then raise exception 'PROJECT_LIMIT' using hint = p.max_projects::text; end if;
+  end if;
+  if p.max_storage_mb is not null then
+    select coalesce(sum(size), 0) into used from public.projects where user_id = new.user_id and id <> new.id;
+    if used + new.size > p.max_storage_mb::bigint * 1024 * 1024 then
+      raise exception 'STORAGE_LIMIT' using hint = p.max_storage_mb::text;
+    end if;
+  end if;
+  new.updated_at := now();
+  return new;
+end $$;
+drop trigger if exists projects_limits on public.projects;
+create trigger projects_limits before insert or update on public.projects
+  for each row execute function public.check_project_limits();
+
+-- ---------- row level security: everyone sees only their own data ----------
+alter table public.plans enable row level security;
+alter table public.profiles enable row level security;
+alter table public.projects enable row level security;
+
+drop policy if exists "plans are readable" on public.plans;
+create policy "plans are readable" on public.plans for select using (true);
+
+drop policy if exists "read own profile" on public.profiles;
+create policy "read own profile" on public.profiles for select using (auth.uid() = id);
+
+drop policy if exists "read own projects" on public.projects;
+create policy "read own projects" on public.projects for select using (auth.uid() = user_id);
+drop policy if exists "add own projects" on public.projects;
+create policy "add own projects" on public.projects for insert with check (auth.uid() = user_id);
+drop policy if exists "edit own projects" on public.projects;
+create policy "edit own projects" on public.projects for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "delete own projects" on public.projects;
+create policy "delete own projects" on public.projects for delete using (auth.uid() = user_id);
+
+-- ---------- audio files (private bucket, one folder per user) ----------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('audio', 'audio', false, 104857600, array['audio/mpeg', 'audio/wav'])
+on conflict (id) do nothing;
+
+drop policy if exists "read own audio" on storage.objects;
+create policy "read own audio" on storage.objects for select
+  using (bucket_id = 'audio' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "upload own audio" on storage.objects;
+create policy "upload own audio" on storage.objects for insert
+  with check (bucket_id = 'audio' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "replace own audio" on storage.objects;
+create policy "replace own audio" on storage.objects for update
+  using (bucket_id = 'audio' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "delete own audio" on storage.objects;
+create policy "delete own audio" on storage.objects for delete
+  using (bucket_id = 'audio' and (storage.foldername(name))[1] = auth.uid()::text);

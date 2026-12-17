@@ -87,3 +87,18 @@ package.json
 ## لغات الواجهة
 
 نصوص العربي والإنجليزي في `public/i18n.js`، وباقي اللغات في `public/i18n/<lang>.js`. عشان تضيف لغة: انسخ ملف لغة موجود وترجمه، وضيف رمزها في `EXTRA` و`LANGS` في `scripts/build.mjs`، وفي `UI_LOCALE` في `public/app.js`، وفي `LANGS` في دالة الإحصائيات. صفحات الخصوصية والشروط موجودة بالعربي والإنجليزي بس، واللغات التانية بتوديك للنسخة الإنجليزي.
+
+## الحسابات والمشاريع (Supabase)
+
+الحسابات اختيارية: من غيرها الموقع شغال عادي. لما تتفعّل، أي صوت يتولّد وإنت مسجّل دخول بيتحفظ في حسابك، وتلاقيه في "مشاريعي".
+
+**التفعيل (مرة واحدة):**
+1. اعمل مشروع على https://supabase.com
+2. **SQL Editor → New query**: الصق محتوى `supabase/schema.sql` واضغط **Run**. (ممكن تشغّله تاني بأمان بعد أي تحديث.)
+3. **Authentication → URL Configuration**: خلي **Site URL** = رابط الموقع، وضيف في **Redirect URLs**: `https://<رابط-الموقع>/**`
+4. **Project Settings → API**: انسخ **Project URL** و **anon public key**.
+5. في Netlify → **Environment variables**: ضيف `SUPABASE_URL` و `SUPABASE_ANON_KEY` بالقيمتين دول، وبعدين **Trigger deploy**.
+
+**اختياري:** الدخول بجوجل من **Authentication → Providers → Google** (محتاج Client ID من Google Cloud).
+
+**الخطط:** جدول `plans` فيه `free` (20 مشروع و100 ميجا) و`pro` (من غير حد للمشاريع و5 جيجا). خطة كل مستخدم في `profiles.plan`، والمستخدم مش يقدر يغيّرها بنفسه. لما نربط الدفع، الـ webhook هيغيّرها بالـ service key. تقدر تغيّر الحدود من جدول `plans` مباشرة.

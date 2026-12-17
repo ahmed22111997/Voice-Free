@@ -773,6 +773,7 @@
       }
       renderResults();
       db.put(persistable(item)).catch(() => toast(T('storageFull')));
+      window.VFAccount?.save?.(item, { settings: currentSettings(), voiceId: state.voice });
       if ($('autoplay').checked) document.querySelector(`#res-${item.id} audio`)?.play().catch(() => {});
     } catch (err) {
       showError(err.message);
@@ -798,12 +799,17 @@
   function renderResults() {
     const box = $('results');
     if (!state.results.length) { box.innerHTML = `<div class="empty muted">${esc(T('noResult'))}</div>`; return; }
-    box.innerHTML = `<p class="muted small" style="margin:0 0 10px">💾 ${esc(T('historyNote'))}</p>` + state.results.map((r) => {
+    const acc = window.VFAccount;
+    const hint = acc?.enabled && !acc.user ? `<div class="login-hint"><span>☁️ ${esc(T('loginToSave'))}</span><button class="btn primary sm" data-login>${esc(T('login'))}</button></div>` : '';
+    box.innerHTML = hint + `<p class="muted small" style="margin:0 0 10px">💾 ${esc(T('historyNote'))}</p>` + state.results.map((r) => {
       const base = `voicefree-${String(r.voice).replace(/[^\p{L}\p{N}]+/gu, '-')}-${r.id}`;
-      const tags = [r.dialog && T('tagDialog'), r.music && T('tagMusic')].filter(Boolean).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
+      const cloud = r.cloud === 'saved' ? `<span class="tag cloud-tag">☁️ ${esc(T('savedCloud'))}</span>`
+        : r.cloud === 'saving' ? `<span class="tag">⏳ ${esc(T('savingCloud'))}</span>`
+        : r.cloud === 'error' ? `<span class="tag cloud-tag err" title="${esc(r.cloudErr || '')}">⚠️ ${esc(T('saveFailed'))}</span>` : '';
+      const tags = [r.dialog && T('tagDialog'), r.music && T('tagMusic')].filter(Boolean).map((t) => `<span class="tag">${esc(t)}</span>`).join('') + cloud;
       return `<div class="result" id="res-${r.id}" data-id="${r.id}">
         <div class="result-top"><b dir="auto">🔊 ${esc(r.voice)} <span class="muted small">${r.locale || ''}</span></b>
-          <span class="muted small">${fmtDur(r.duration)} · ${fmtSize(r.size)} · ${new Date(r.time).toLocaleString(state.ui, { dateStyle: 'short', timeStyle: 'short' })}</span></div>
+          <span class="muted small"><bdi>${fmtDur(r.duration)}</bdi> · <bdi>${fmtSize(r.size)}</bdi> · <bdi>${new Date(r.time).toLocaleString(state.ui, { dateStyle: 'short', timeStyle: 'short' })}</bdi></span></div>
         ${tags ? `<div class="result-tags">${tags}</div>` : ''}
         ${transcriptHtml(r)}
         <audio controls preload="metadata" src="${r.url}"></audio>
@@ -1051,6 +1057,27 @@
   window.addEventListener('appinstalled', () => { $('installBtn').classList.add('hidden'); toast(T('installed')); track('install'); });
   if ('serviceWorker' in navigator && location.protocol === 'https:')
     window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+
+  // ---------- bridge for account.js ----------
+  function currentSettings() {
+    return { rate: +$('rate').value, pitch: +$('pitch').value, volume: +$('volume').value, dialog: dialogOn(),
+      speakers: dialogOn() ? { ...store.speakers } : {}, format: $('formatSel').value };
+  }
+  // Put a saved project back in the editor: text, voice and settings
+  function loadProject(p) {
+    ta.value = p.text || ''; updCounts();
+    const st = p.settings || {};
+    for (const id in sliders) if (st[id] != null) { $(id).value = st[id]; $(id).oninput(); }
+    if (st.dialog != null) { $('dialogOn').checked = !!st.dialog; store.dialog = !!st.dialog; save(); }
+    if (st.speakers) { Object.assign(store.speakers, st.speakers); save(); }
+    const v = voiceById(p.voiceId);
+    if (v) { state.voice = v.id; state.locale = v.locale; state.query = ''; $('voiceSearch').value = ''; renderLocales(); renderVoices(); }
+    renderSpeakers();
+    $('app')?.scrollIntoView({ behavior: 'smooth' });
+  }
+  $('results').addEventListener('click', (e) => { if (e.target.closest('[data-login]')) window.VFAccount?.openLogin?.(); });
+  window.VF = { T, toast, track, esc, fmtDur, fmtSize, makeSrt, makeVtt, voiceById, loadProject, renderResults, state, persist: (item) => db.put(persistable(item)).catch(() => {}) };
+  window.dispatchEvent(new Event('vf:ready'));
 
   $('year').textContent = new Date().getFullYear();
   applyI18n();
