@@ -106,7 +106,7 @@ create policy "delete own projects" on public.projects for delete using (auth.ui
 
 -- ---------- audio files (private bucket, one folder per user) ----------
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('audio', 'audio', false, 104857600, array['audio/mpeg', 'audio/wav'])
+values ('audio', 'audio', false, 52428800, array['audio/mpeg', 'audio/wav'])  -- 50 MB per file (the free plan's maximum)
 on conflict (id) do nothing;
 
 drop policy if exists "read own audio" on storage.objects;
