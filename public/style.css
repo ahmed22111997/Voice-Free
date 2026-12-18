@@ -314,7 +314,7 @@ a.icon-btn { text-decoration: none; color: inherit; }
 @media (max-width: 600px) { .login-btn span { display: none; } .login-btn { width: 38px; height: 38px; padding: 0; justify-content: center; } }
 
 /* ---------- Account settings ---------- */
-.vf-dialog.settings { width: min(480px, calc(100vw - 32px)); max-height: min(90vh, 900px); }
+.vf-dialog.account-settings { width: min(480px, calc(100vw - 32px)); max-height: min(90vh, 900px); }
 .set-block { border-top: 1px solid var(--border); padding-top: 16px; margin-top: 16px; display: grid; gap: 10px; }
 .set-block h3 { margin: 0; font-size: 1rem; }
 .set-block .btn { justify-self: start; }
@@ -323,3 +323,5 @@ a.icon-btn { text-decoration: none; color: inherit; }
 .danger-zone h3 { color: var(--danger); }
 .btn.danger-btn { background: var(--danger); color: #fff; border-color: var(--danger); }
 .btn.danger-btn:disabled { opacity: .5; }
+/* a closed window never shows, whatever other styles say */
+dialog:not([open]) { display: none !important; }
