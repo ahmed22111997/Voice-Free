@@ -102,3 +102,8 @@ package.json
 **اختياري:** الدخول بجوجل من **Authentication → Providers → Google** (محتاج Client ID من Google Cloud).
 
 **الخطط:** جدول `plans` فيه `free` (20 مشروع و100 ميجا) و`pro` (من غير حد للمشاريع و5 جيجا). خطة كل مستخدم في `profiles.plan`، والمستخدم مش يقدر يغيّرها بنفسه. لما نربط الدفع، الـ webhook هيغيّرها بالـ service key. تقدر تغيّر الحدود من جدول `plans` مباشرة.
+
+## الظهور في جوجل وبينج
+- في Google Search Console اختار **URL prefix** وحط `https://voice-free.netlify.app/`، واختار طريقة **HTML tag**.
+- انسخ الكود اللي جوه `content="..."` وحطه في Netlify كمتغير اسمه `GOOGLE_SITE_VERIFICATION` (ولـ Bing: `BING_SITE_VERIFICATION`)، واعمل deploy، وبعدين اضغط Verify.
+- بعد التأكيد ابعت `sitemap.xml` من قسم **Sitemaps**.
