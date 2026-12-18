@@ -50,7 +50,8 @@
     mode = m;
     $('authTitle').textContent = T({ login: 'authTitleLogin', signup: 'authTitleSignup', reset: 'authTitleReset', newpass: 'authTitleNewPass' }[m]);
     $('authSubmit').textContent = T({ login: 'login', signup: 'signup', reset: 'authSendReset', newpass: 'authSavePass' }[m]);
-    $('authGoogleWrap').classList.toggle('hidden', m === 'reset' || m === 'newpass');
+    // the Google button shows only when Google sign-in is turned on in Supabase
+    $('authGoogleWrap').classList.toggle('hidden', !acc.google || m === 'reset' || m === 'newpass');
     $('authEmailRow').classList.toggle('hidden', m === 'newpass');
     $('authPassRow').classList.toggle('hidden', m === 'reset');
     $('authPassLabel').textContent = T(m === 'newpass' ? 'newPassword' : 'password');
@@ -91,6 +92,7 @@
 
   $('authGoogle').onclick = async () => {
     msg('');
+    if (!acc.google) return msg(T('authGoogleOff'));
     const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: backUrl() } });
     if (error) msg(errText(error));
   };
@@ -376,6 +378,9 @@
         loadProfile().finally(renderHeader);
       }
     });
+    // Which sign-in methods are on (public settings). Supabase shows a bare error page for a provider that is off.
+    acc.google = await fetch(`${cfg.supabaseUrl}/auth/v1/settings`, { headers: { apikey: cfg.supabaseKey } })
+      .then((r) => r.json()).then((j) => !!j.external?.google).catch(() => false);
     const { data } = await sb.auth.getSession();
     acc.user = data.session?.user || null;
     await loadProfile().catch(() => {});
