@@ -177,3 +177,20 @@ create policy "replace own audio" on storage.objects for update
 drop policy if exists "delete own audio" on storage.objects;
 create policy "delete own audio" on storage.objects for delete
   using (bucket_id = 'audio' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- ---------- delete my account ----------
+-- Called from Account settings after the site has removed the user's audio files.
+-- really = false only checks that the function is installed (nothing is deleted).
+create or replace function public.delete_my_account(really boolean default false) returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare uid uuid := auth.uid();
+begin
+  if uid is null then raise exception 'NOT_LOGGED_IN'; end if;
+  if not really then return false; end if;
+  delete from public.projects where user_id = uid;
+  delete from public.profiles where id = uid;
+  delete from auth.users where id = uid;
+  return true;
+end $$;
+revoke all on function public.delete_my_account(boolean) from public, anon;
+grant execute on function public.delete_my_account(boolean) to authenticated;

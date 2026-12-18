@@ -34,6 +34,7 @@
           <div class="menu-list">
             <div class="menu-head"><b id="accountEmail" dir="ltr"></b><span class="plan-badge" id="accountPlan"></span></div>
             <button type="button" id="myProjectsBtn">📁 <span data-i18n="myProjects"></span></button>
+            <button type="button" id="settingsBtn">⚙️ <span data-i18n="accountSettings"></span></button>
             <button type="button" id="logoutBtn">↩ <span data-i18n="logout"></span></button>
           </div>
         </details>
@@ -275,6 +276,32 @@
     <div class="usage" id="usage"><div class="usage-text muted small" id="usageText"></div><div class="usage-bar"><span id="usageBar"></span></div></div>
     <input type="search" id="projectsSearch" class="search" data-i18n-ph="projectsSearch" dir="auto" />
     <div id="projectsList" class="projects-list"></div>
+  </dialog>
+
+  <dialog id="settingsDialog" class="vf-dialog settings">
+    <form method="dialog" class="dialog-close"><button class="icon-btn" aria-label="Close">✕</button></form>
+    <h2>⚙️ <span data-i18n="accountSettings"></span></h2>
+    <section class="set-block">
+      <div class="set-row"><span class="muted small" data-i18n="email"></span><b id="setEmail" dir="ltr"></b></div>
+      <div class="set-row"><span class="muted small" data-i18n="memberSince"></span><b id="setSince"></b></div>
+      <div class="usage"><div class="usage-text muted small" id="setUsageText"></div><div class="usage-bar"><span id="setUsageBar"></span></div></div>
+      <button type="button" class="btn secondary sm" id="setProjectsBtn">📁 <span data-i18n="myProjects"></span></button>
+    </section>
+    <form class="set-block auth-form" id="passForm" novalidate>
+      <h3 data-i18n="changePassword"></h3>
+      <input type="text" autocomplete="username" id="passUser" hidden />
+      <label><span data-i18n="newPassword"></span><input type="password" id="newPass" autocomplete="new-password" dir="ltr" minlength="6" required /></label>
+      <label><span data-i18n="confirmPassword"></span><input type="password" id="newPass2" autocomplete="new-password" dir="ltr" minlength="6" required /></label>
+      <p class="auth-msg hidden" id="passMsg"></p>
+      <button type="submit" class="btn primary sm" id="passSubmit" data-i18n="authSavePass"></button>
+    </form>
+    <form class="set-block danger-zone auth-form" id="deleteForm" novalidate>
+      <h3 data-i18n="deleteAccount"></h3>
+      <p class="muted small" data-i18n="deleteAccountWarn"></p>
+      <label><span data-i18n="deleteAccountType"></span><input type="email" id="deleteEmail" autocomplete="off" dir="ltr" required /></label>
+      <p class="auth-msg hidden" id="deleteMsg"></p>
+      <button type="submit" class="btn danger-btn sm" id="deleteSubmit" data-i18n="deleteAccountBtn"></button>
+    </form>
   </dialog>
 
   <div class="toast hidden" id="toast"></div>

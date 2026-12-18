@@ -1,7 +1,7 @@
 // Build Voice free's static pages for Netlify (run by `node scripts/build.mjs`).
 // Generates, into public/:
-//   index.html (Arabic), <lang>/index.html (en, fr, es, tr, de, pt, id) — text pre-rendered for search engines
-//   privacy/, terms/, en/privacy/, en/terms/          — legal pages (Arabic and English only)
+//   index.html (English, the main language), <lang>/index.html (ar, fr, es, tr, de, pt, id) — text pre-rendered for search engines
+//   privacy/, terms/, ar/privacy/, ar/terms/          — legal pages (English and Arabic only)
 //   manifest.webmanifest, <lang>/manifest.webmanifest — installable app (PWA)
 //   sitemap.xml, robots.txt
 // The site address comes from Netlify's URL variable, so a custom domain is picked up automatically.
@@ -38,8 +38,8 @@ const write = (rel, content) => {
 };
 
 const LANGS = {
-  ar: { dir: 'rtl', home: '/', ogLocale: 'ar_AR', og: '/og-image.jpg' },
-  en: { dir: 'ltr', home: '/en/', ogLocale: 'en_US', og: '/og-image-en.jpg' },
+  en: { dir: 'ltr', home: '/', ogLocale: 'en_US', og: '/og-image-en.jpg' },
+  ar: { dir: 'rtl', home: '/ar/', ogLocale: 'ar_AR', og: '/og-image.jpg' },
   fr: { dir: 'ltr', home: '/fr/', ogLocale: 'fr_FR', og: '/og-image-en.jpg' },
   es: { dir: 'ltr', home: '/es/', ogLocale: 'es_ES', og: '/og-image-en.jpg' },
   tr: { dir: 'ltr', home: '/tr/', ogLocale: 'tr_TR', og: '/og-image-en.jpg' },
@@ -48,9 +48,11 @@ const LANGS = {
   id: { dir: 'ltr', home: '/id/', ogLocale: 'id_ID', og: '/og-image-en.jpg' },
 };
 const ALL = Object.keys(LANGS);
-const LEGAL_LANGS = ['ar', 'en'];
+const LEGAL_LANGS = ['en', 'ar'];
+const MAIN = 'en'; // the main language: served at the site root
+const outDir = (lang) => (lang === MAIN ? '' : lang + '/');
 const pageUrl = (lang, page = '') => LANGS[lang].home + (page ? page + '/' : '');
-// legal pages exist in Arabic and English; other languages link to the English ones
+// legal pages exist in English and Arabic; other languages link to the English ones
 const legalUrl = (lang, page) => pageUrl(LEGAL_LANGS.includes(lang) ? lang : 'en', page);
 const short = (l) => (l === 'ar' ? 'ع' : l.toUpperCase());
 
@@ -72,7 +74,7 @@ function headTags(lang, { title, desc, keywords, page = '', noindex = false }) {
     noindex ? '<meta name="robots" content="noindex" />' : '<meta name="robots" content="index, follow, max-image-preview:large" />',
     `<link rel="canonical" href="${url}" />`,
     ...alts.map((l) => `<link rel="alternate" hreflang="${l}" href="${SITE + pageUrl(l, page)}" />`),
-    `<link rel="alternate" hreflang="x-default" href="${SITE + pageUrl('ar', page)}" />`,
+    `<link rel="alternate" hreflang="x-default" href="${SITE + pageUrl(MAIN, page)}" />`,
     '<meta name="theme-color" content="#7c3aed" />',
     `<link rel="manifest" href="${LANGS[lang].home}manifest.webmanifest" />`,
     '<link rel="icon" href="/logo.svg" type="image/svg+xml" />',
@@ -174,7 +176,7 @@ function buildTool(lang) {
     .replace('<div class="faq" id="faqList"></div>', `<div class="faq" id="faqList">${info.faq}</div>`);
   const left = html.match(/\{\{\w+\}\}/);
   if (left) throw new Error(`Unfilled placeholder ${left[0]} (${lang})`);
-  write(lang === 'ar' ? 'index.html' : `${lang}/index.html`, html);
+  write(`${outDir(lang)}index.html`, html);
 }
 
 // ---------- legal pages ----------
@@ -220,7 +222,7 @@ ${themeScript}
 </body>
 </html>
 `;
-  write(`${lang === 'ar' ? '' : 'en/'}${kind}/index.html`, html);
+  write(`${outDir(lang)}${kind}/index.html`, html);
 }
 
 // ---------- PWA manifest ----------
@@ -244,7 +246,7 @@ function buildManifest(lang) {
       { src: '/icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
     ],
   };
-  write(`${lang === 'ar' ? '' : lang + '/'}manifest.webmanifest`, JSON.stringify(manifest, null, 2));
+  write(`${outDir(lang)}manifest.webmanifest`, JSON.stringify(manifest, null, 2));
 }
 
 // ---------- sitemap & robots ----------
@@ -256,9 +258,9 @@ function buildSitemap() {
     <loc>${SITE + pageUrl(lang, page)}</loc>
     <lastmod>${UPDATED}</lastmod>
     <changefreq>${page ? 'yearly' : 'weekly'}</changefreq>
-    <priority>${page ? '0.3' : lang === 'ar' ? '1.0' : '0.9'}</priority>
+    <priority>${page ? '0.3' : lang === MAIN ? '1.0' : '0.9'}</priority>
 ${langs.map((l) => `    <xhtml:link rel="alternate" hreflang="${l}" href="${SITE + pageUrl(l, page)}" />`).join('\n')}
-    <xhtml:link rel="alternate" hreflang="x-default" href="${SITE + pageUrl('ar', page)}" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="${SITE + pageUrl(MAIN, page)}" />
   </url>`);
   });
   write('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>

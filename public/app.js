@@ -7,9 +7,9 @@
   store.speakers ||= {};
 
   const state = {
-    ui: I18N[document.documentElement.lang] ? document.documentElement.lang : 'ar',
-    voices: [], locale: store.locale || null, gender: store.gender || 'all',
-    voice: store.voice || null, query: '', results: [],
+    ui: I18N[document.documentElement.lang] ? document.documentElement.lang : 'en',
+    voices: [], locale: null, gender: 'all',
+    voice: null, query: '', results: [],
     previewAudio: null, previewCtrl: null, sampleBtn: null,
     music: null, // { name, buffer: ArrayBuffer, url }
   };
@@ -52,6 +52,18 @@
   // Default voice language for each interface language
   const UI_LOCALE = { ar: 'ar-EG', en: 'en-US', fr: 'fr-FR', es: 'es-ES', tr: 'tr-TR', de: 'de-DE', pt: 'pt-BR', id: 'id-ID' };
   const uiLocale = () => UI_LOCALE[state.ui] || 'en-US';
+  // A friendly default voice for each page's language (otherwise the first in the list)
+  const DEFAULT_VOICE = { 'en-US': 'en-US-AriaNeural', 'ar-EG': 'ar-EG-SalmaNeural', 'fr-FR': 'fr-FR-YvetteNeural', 'es-ES': 'es-ES-ElviraNeural',
+    'tr-TR': 'tr-TR-EmelNeural', 'de-DE': 'de-DE-TanjaNeural', 'pt-BR': 'pt-BR-FranciscaNeural', 'id-ID': 'id-ID-GadisNeural' };
+  // Each interface language remembers its own voice, so an English voice never carries over to the Arabic page
+  store.byUi ||= {};
+  {
+    const mine = store.byUi[state.ui];
+    const legacy = store.locale && store.locale.split('-')[0] === uiLocale().split('-')[0]; // choice saved before this change
+    state.voice = mine ? mine.voice : legacy ? store.voice : null;
+    state.locale = mine ? mine.locale : legacy ? store.locale : null;
+    state.gender = (mine || (legacy && store)) ? (mine || store).gender || 'all' : 'all';
+  }
 
   // ---------- anonymous usage counts (no cookies, no IDs) ----------
   function track(e) {
@@ -537,7 +549,7 @@
     document.querySelectorAll('#genderSeg button').forEach((b) => b.classList.toggle('on', b.dataset.g === state.gender));
     const list = filteredVoices();
     if (!list.some((v) => v.id === state.voice) && list.length && !state.query) {
-      if (!state.voices.some((v) => v.id === state.voice && v.locale === state.locale)) state.voice = list[0].id;
+      if (!state.voices.some((v) => v.id === state.voice && v.locale === state.locale)) state.voice = (list.find((v) => v.id === DEFAULT_VOICE[state.locale]) || list[0]).id;
     }
     $('voiceList').innerHTML = list.length ? list.map((v) => `
       <div class="voice ${v.id === state.voice ? 'on' : ''}" data-id="${v.id}" role="button" tabindex="0">
@@ -549,7 +561,7 @@
       </div>`).join('') : `<div class="muted pad">—</div>`;
     const sel = voiceById(state.voice);
     $('selVoiceLabel').textContent = sel ? `${T('selected')} ${sel.name} (${sel.locale})` : '';
-    store.voice = state.voice; store.locale = state.locale; store.gender = state.gender; save();
+    store.byUi[state.ui] = { voice: state.voice, locale: state.locale, gender: state.gender }; save();
   }
 
   $('localeSel').onchange = (e) => { state.locale = e.target.value; state.query = ''; $('voiceSearch').value = ''; renderVoices(); };

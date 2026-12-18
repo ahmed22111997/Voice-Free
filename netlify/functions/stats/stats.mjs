@@ -70,7 +70,7 @@ export default async (req, context) => {
     let b = {};
     try { b = JSON.parse(await req.text()); } catch {}
     if (!EVENTS.has(b.e)) return json({ ok: false }, 400);
-    await record(store, b.e, LANGS.has(b.l) ? b.l : 'ar');
+    await record(store, b.e, LANGS.has(b.l) ? b.l : 'en');
     return json({ ok: true });
   }
   if (req.method === 'GET') {

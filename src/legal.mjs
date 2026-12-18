@@ -2,7 +2,7 @@
 // It describes what this site actually does; update it if the site changes.
 // To show a contact address on both pages, set CONTACT_EMAIL in Netlify's environment variables.
 
-export const UPDATED = '2026-12-17';
+export const UPDATED = '2026-12-18';
 
 export const legal = {
   ar: {
@@ -11,7 +11,7 @@ export const legal = {
       intro: 'Voice free أداة مجانية لتحويل النص إلى كلام. الصفحة دي بتشرح إيه البيانات اللي بتتعامل معاها الأداة وإزاي.',
       sections: [
         ['ملخص سريع', '<ul><li>تقدر تستخدم الموقع من غير حساب. الحساب اختياري.</li><li>مفيش كوكيز للتتبع ولا إعلانات.</li><li>من غير حساب: النص بيتبعت عشان يتحول لصوت بس ومش بنخزنه، والملفات بتتحفظ على جهازك.</li><li>بحساب: مشاريعك (النص والصوت والإعدادات) بتتحفظ في حسابك عشان تفتحها من أي جهاز.</li></ul>'],
-        ['الحساب ومشاريعك', 'لو عملت حساب، بنحفظ إيميلك (وكلمة السر متشفرة، أو حساب جوجل لو دخلت بيه)، وخطتك. وكل صوت بتولّده وإنت مسجّل دخول بيتحفظ في حسابك: النص، والصوت المختار، والإعدادات، والترجمة، وملف الصوت. محدش غيرك يقدر يشوف مشاريعك. تقدر تمسح أي مشروع في أي وقت من "مشاريعي"، ولو عايز تمسح حسابك كله ابعتلنا من وسيلة التواصل اللي تحت.'],
+        ['الحساب ومشاريعك', 'لو عملت حساب، بنحفظ إيميلك (وكلمة السر متشفرة، أو حساب جوجل لو دخلت بيه)، وخطتك. وكل صوت بتولّده وإنت مسجّل دخول بيتحفظ في حسابك: النص، والصوت المختار، والإعدادات، والترجمة، وملف الصوت. محدش غيرك يقدر يشوف مشاريعك. تقدر تمسح أي مشروع في أي وقت من "مشاريعي"، وتقدر تمسح حسابك كله بكل مشاريعه وملفاته نهائياً من "إعدادات الحساب".'],
         ['النص اللي بتكتبه', 'لما تضغط "توليد الصوت" أو "معاينة"، النص بيتبعت لسيرفر الموقع (على Netlify)، واللي بيبعته لخدمة الأصوات من Microsoft عشان تولّد الصوت، وبعدين بيرجع لك. إحنا مش بنحفظ النص ولا الصوت على السيرفر. ممكن Microsoft تعالج النص حسب سياساتها الخاصة، فمتكتبش معلومات حساسة.'],
         ['البيانات المحفوظة على جهازك', 'إعداداتك (الصوت، السرعة، قاموس النطق، أصوات الشخصيات، والوضع الليلي) وآخر نص كتبته بتتحفظ في متصفحك (localStorage). وآخر 30 ملف صوتي بتتحفظ برضه في متصفحك (IndexedDB). البيانات دي مش بتوصل لنا، وتقدر تمسحها من زرار "مسح النتائج" أو بمسح بيانات الموقع من المتصفح. ملفات PDF وWord والموسيقى بتتقري جوه متصفحك ومش بتترفع لأي سيرفر.'],
         ['إحصائيات الاستخدام', 'بنعد استخدام الموقع بشكل مجهول تماماً: اسم الحدث (زي "فتح الصفحة" أو "توليد صوت" أو "استخدام وضع الحوار") والتاريخ بس. مفيش عنوان IP، ولا كوكيز، ولا أي معرّف ليك أو لجهازك، فمش ممكن نعرف مين عمل إيه.'],
@@ -40,7 +40,7 @@ export const legal = {
       intro: 'Voice free is a free text-to-speech tool. This page explains what data the tool handles and how.',
       sections: [
         ['In short', '<ul><li>You can use the site without an account. Accounts are optional.</li><li>No tracking cookies and no ads.</li><li>Without an account: your text is sent only to turn it into speech and is not stored, and files are saved on your device.</li><li>With an account: your projects (text, audio and settings) are saved to your account so you can open them on any device.</li></ul>'],
-        ['Your account and projects', 'If you create an account, we store your email (and your password in encrypted form, or your Google account if you sign in with it) and your plan. Every audio you generate while logged in is saved to your account: the text, the chosen voice, the settings, the subtitles and the audio file. Nobody else can see your projects. You can delete any project at any time from "My projects"; to delete your whole account, contact us using the details below.'],
+        ['Your account and projects', 'If you create an account, we store your email (and your password in encrypted form, or your Google account if you sign in with it) and your plan. Every audio you generate while logged in is saved to your account: the text, the chosen voice, the settings, the subtitles and the audio file. Nobody else can see your projects. You can delete any project at any time from "My projects"; you can delete your whole account, with all its projects and files, for good from "Account settings".'],
         ['The text you enter', 'When you click "Generate Audio" or "Preview", your text is sent to the site\'s server (on Netlify), which sends it to Microsoft\'s speech service to produce the audio and returns it to you. We do not store your text or audio on the server. Microsoft may process the text under its own policies, so do not enter sensitive information.'],
         ['Data stored on your device', 'Your settings (voice, speed, pronunciation dictionary, character voices, dark mode) and your last text are kept in your browser (localStorage). Your last 30 audio files are also kept in your browser (IndexedDB). This data never reaches us; you can delete it with "Clear Results" or by clearing this site\'s data in your browser. PDF, Word and music files are read inside your browser and are never uploaded.'],
         ['Usage statistics', 'We count usage completely anonymously: only the event name (such as "page opened", "audio generated" or "dialogue mode used") and the date. No IP address, no cookies, and no identifier for you or your device, so we cannot tell who did what.'],

@@ -1,5 +1,6 @@
 // Voice free — accounts (Supabase): log in / sign up / Google / reset password / log out,
-// saving every generation to the account, and the "My projects" window.
+// saving every generation to the account, the "My projects" window and account settings
+// (change password, delete account).
 // Turned on only when the build wrote a Supabase URL and public key into /config.js.
 (() => {
   const cfg = window.VF_CONFIG || {};
@@ -69,9 +70,11 @@
     if (/invalid login credentials/i.test(m)) return T('authBadLogin');
     if (/already registered|already been registered|user_already_exists/i.test(m)) return T('authExists');
     if (/email not confirmed/i.test(m)) return T('authNotConfirmed');
+    if (/should be different|same_password/i.test(m)) return T('samePassword');
     if (/password should be|at least 6|weak/i.test(m)) return T('authWeakPass');
     if (/provider is not enabled|unsupported provider/i.test(m)) return T('authGoogleOff');
     if (/rate limit|too many/i.test(m)) return T('rateLimited');
+    if (/delete_my_account/i.test(m)) return T('deleteNotSetUp');
     if (/failed to fetch|network/i.test(m)) return T('offline');
     return T('authError') + (m ? ` (${m})` : '');
   }
@@ -207,7 +210,7 @@
       </div>`;
     }).join('');
   }
-  function renderUsage(rows) {
+  function renderUsage(rows, textEl = $('usageText'), barEl = $('usageBar')) {
     const n = rows.length, bytes = rows.reduce((a, r) => a + (r.size || 0), 0);
     const lim = acc.profile?.plans || {};
     const mb = (bytes / 1048576).toFixed(bytes < 10485760 ? 2 : 1);
@@ -215,9 +218,9 @@
       lim.max_projects ? fill(T('usageProjects'), { n, max: lim.max_projects }) : fill(T('usageProjectsUnlimited'), { n }),
       lim.max_storage_mb ? fill(T('usageStorage'), { mb, max: lim.max_storage_mb }) : fill(T('usageStorageUnlimited'), { mb }),
     ];
-    $('usageText').textContent = `${planName(acc.profile?.plan || 'free')} · ${parts.join(' · ')}`;
+    textEl.textContent = `${planName(acc.profile?.plan || 'free')} · ${parts.join(' · ')}`;
     const ratio = Math.max(lim.max_projects ? n / lim.max_projects : 0, lim.max_storage_mb ? bytes / (lim.max_storage_mb * 1048576) : 0);
-    const bar = $('usageBar');
+    const bar = barEl;
     bar.style.width = Math.min(100, Math.round(ratio * 100)) + '%';
     bar.classList.toggle('full', ratio >= 1);
   }
@@ -272,6 +275,90 @@
     } finally { btn.disabled = false; }
   };
 
+  // ---------- Account settings: details, change password, delete account ----------
+  const sdlg = $('settingsDialog');
+  const smsg = (id, text, ok) => { const el = $(id); el.textContent = text || ''; el.classList.toggle('hidden', !text); el.classList.toggle('ok', !!ok); };
+  acc.openSettings = async () => {
+    await ready;
+    if (!acc.user) return acc.openLogin();
+    $('accountMenu').open = false;
+    ['passForm', 'deleteForm'].forEach((f) => $(f).reset());
+    smsg('passMsg'); smsg('deleteMsg');
+    $('setEmail').textContent = acc.user.email || '';
+    $('passUser').value = acc.user.email || '';
+    $('setSince').textContent = new Date(acc.user.created_at).toLocaleDateString(VF.state.ui, { dateStyle: 'medium' });
+    $('setUsageText').textContent = T('loading');
+    if (!sdlg.open) sdlg.showModal();
+    await loadProfile();
+    const { data } = await sb.from('projects').select('size');
+    renderUsage(data || [], $('setUsageText'), $('setUsageBar'));
+  };
+  $('settingsBtn').onclick = acc.openSettings;
+  $('setProjectsBtn').onclick = () => { sdlg.close(); acc.openProjects(); };
+
+  $('passForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const p1 = $('newPass').value, p2 = $('newPass2').value;
+    if (p1.length < 6) return smsg('passMsg', T('authWeakPass'));
+    if (p1 !== p2) return smsg('passMsg', T('passMismatch'));
+    const btn = $('passSubmit'); btn.disabled = true;
+    try {
+      const { error } = await sb.auth.updateUser({ password: p1 });
+      if (error) throw error;
+      $('passForm').reset(); $('passUser').value = acc.user.email || '';
+      smsg('passMsg', T('authPassSaved'), true);
+    } catch (err) { smsg('passMsg', errText(err)); } finally { btn.disabled = false; }
+  };
+
+  // Deletes the audio files (Storage API), then the account itself (database function delete_my_account)
+  $('deleteForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const email = (acc.user?.email || '').toLowerCase();
+    if ($('deleteEmail').value.trim().toLowerCase() !== email) return smsg('deleteMsg', T('deleteAccountType'));
+    if (!confirm(T('deleteAccountWarn'))) return;
+    const btn = $('deleteSubmit'); btn.disabled = true;
+    smsg('deleteMsg', T('deleting'), true);
+    try {
+      // 1. check the database function is installed before removing anything
+      const check = await sb.rpc('delete_my_account', { really: false });
+      if (check.error) throw check.error;
+      // 2. remove every audio file in the user's folder
+      const folder = acc.user.id;
+      for (let round = 0; round < 100; round++) {
+        const { data, error } = await sb.storage.from(BUCKET).list(folder, { limit: 100 });
+        if (error) throw error;
+        if (!data.length) break;
+        const rm = await sb.storage.from(BUCKET).remove(data.map((f) => `${folder}/${f.name}`));
+        if (rm.error) throw rm.error;
+      }
+      // 3. delete the projects, the profile and the login
+      const del = await sb.rpc('delete_my_account', { really: true });
+      if (del.error) throw del.error;
+      await sb.auth.signOut({ scope: 'local' }).catch(() => {});
+      acc.user = null; acc.profile = null;
+      sdlg.close(); renderHeader();
+      VF.toast(T('accountDeleted'));
+    } catch (err) {
+      smsg('deleteMsg', errText(err));
+    } finally { btn.disabled = false; }
+  };
+
+  // Links from Supabase emails come back with details in the address (#type=signup, or #error=... when expired)
+  const hashInfo = (() => {
+    const h = new URLSearchParams(location.hash.replace(/^#/, ''));
+    const q = new URLSearchParams(location.search);
+    return { type: h.get('type'), error: h.get('error_description') || q.get('error_description'), code: h.get('error_code') || q.get('error_code') };
+  })();
+  function afterRedirect() {
+    if (hashInfo.error) {
+      history.replaceState(null, '', location.pathname + location.search.replace(/([?&])(error|error_code|error_description)=[^&]*/g, '$1').replace(/[?&]+$/, ''));
+      const expired = /expired|invalid/i.test(`${hashInfo.code} ${hashInfo.error}`);
+      acc.openLogin('login').then(() => msg(expired ? T('linkExpired') : errText(hashInfo.error)));
+    } else if (hashInfo.type === 'signup' && acc.user) {
+      VF.toast(T('emailConfirmed'));
+    }
+  }
+
   // ---------- start ----------
   let readyResolve;
   const ready = new Promise((r) => (readyResolve = r));
@@ -294,6 +381,7 @@
     await loadProfile().catch(() => {});
     renderHeader();
     readyResolve();
+    afterRedirect();
   }
   const go = () => start().catch((e) => { console.error('Voice free accounts could not start', e); readyResolve(); });
   if (window.VF) go(); else window.addEventListener('vf:ready', go, { once: true });
