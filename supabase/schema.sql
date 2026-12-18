@@ -121,6 +121,14 @@ drop trigger if exists projects_limits on public.projects;
 create trigger projects_limits before insert or update on public.projects
   for each row execute function public.check_project_limits();
 
+-- ---------- table access for the site ----------
+-- New Supabase projects don't give the site's roles access to new tables automatically.
+-- These grants let requests reach the tables; the row-level security rules below decide which rows.
+grant usage on schema public to anon, authenticated;
+grant select on public.plans to anon, authenticated;
+grant select on public.profiles to authenticated;
+grant select, insert, update, delete on public.projects to authenticated;
+
 -- ---------- row level security: everyone sees only their own data ----------
 alter table public.plans enable row level security;
 alter table public.profiles enable row level security;
