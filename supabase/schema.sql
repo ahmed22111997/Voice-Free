@@ -11,10 +11,14 @@ create table if not exists public.plans (
   max_projects int,          -- null = unlimited
   max_storage_mb int         -- null = unlimited
 );
+-- max_storage_mb counts audio files only. When it is reached (or the whole site's storage is
+-- nearly full), projects are still saved with their text, settings and subtitles, without audio.
 insert into public.plans (id, max_projects, max_storage_mb) values
-  ('free', 20, 100),
+  ('free', 500, 100),
   ('pro', null, 5000)
 on conflict (id) do nothing;
+-- older setup: projects without audio take almost no space, so free accounts keep many more
+update public.plans set max_projects = 500 where id = 'free' and max_projects = 20;
 
 -- ---------- profiles ----------
 create table if not exists public.profiles (
@@ -108,10 +112,20 @@ begin
     select count(*) into n from public.projects where user_id = new.user_id;
     if n >= p.max_projects then raise exception 'PROJECT_LIMIT' using hint = p.max_projects::text; end if;
   end if;
-  if p.max_storage_mb is not null then
-    select coalesce(sum(size), 0) into used from public.projects where user_id = new.user_id and id <> new.id;
-    if used + new.size > p.max_storage_mb::bigint * 1024 * 1024 then
-      raise exception 'STORAGE_LIMIT' using hint = p.max_storage_mb::text;
+  if new.audio_path is null then
+    new.size := 0;            -- a project without audio takes no file space
+  else
+    if p.max_storage_mb is not null then
+      select coalesce(sum(size), 0) into used from public.projects
+        where user_id = new.user_id and id <> new.id and audio_path is not null;
+      if used + new.size > p.max_storage_mb::bigint * 1024 * 1024 then
+        raise exception 'STORAGE_LIMIT' using hint = p.max_storage_mb::text;
+      end if;
+    end if;
+    -- the free Supabase plan has 1 GB of file storage for the whole site: keep audio under 900 MB
+    select coalesce(sum(size), 0) into used from public.projects where id <> new.id and audio_path is not null;
+    if used + new.size > 900::bigint * 1024 * 1024 then
+      raise exception 'SITE_STORAGE_FULL';
     end if;
   end if;
   new.updated_at := now();

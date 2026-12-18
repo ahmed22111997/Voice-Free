@@ -150,11 +150,19 @@
       dialog: !!item.dialog, music: !!item.music, speakers: item.speakers || [],
     };
     try {
-      const { error } = await sb.from('projects').insert(row);
-      if (error) throw error;
-      const up = await sb.storage.from(BUCKET).upload(path, item.blob, { contentType: item.blob.type, upsert: false });
-      if (up.error) { await sb.from('projects').delete().eq('id', id); throw up.error; }
-      item.cloud = 'saved'; item.cloudId = id;
+      let { error } = await sb.from('projects').insert(row);
+      // audio space full (this account's or the whole site's): keep the project without its audio file
+      if (error && /STORAGE_LIMIT|SITE_STORAGE_FULL/.test(error.message || '')) {
+        ({ error } = await sb.from('projects').insert({ ...row, audio_path: null, size: 0 }));
+        if (error) throw error;
+        item.cloud = 'savedText'; item.cloudId = id;
+        VF.toast(T('savedTextTip'));
+      } else {
+        if (error) throw error;
+        const up = await sb.storage.from(BUCKET).upload(path, item.blob, { contentType: item.blob.type, upsert: false });
+        if (up.error) { await sb.from('projects').delete().eq('id', id); throw up.error; }
+        item.cloud = 'saved'; item.cloudId = id;
+      }
     } catch (e) {
       item.cloud = 'error'; item.cloudErr = e.message;
       VF.toast(limitText(e) || T('saveFailed'));
@@ -197,15 +205,17 @@
     list.innerHTML = projects.map((p) => {
       const v = VF.voiceById(p.voice);
       const who = p.speakers?.length ? p.speakers.join('، ') : v ? `${v.name} (${v.locale})` : (p.voice || '');
-      const tags = [p.dialog && T('tagDialog'), p.music && T('tagMusic')].filter(Boolean).map((t) => `<span class="tag">${VF.esc(t)}</span>`).join('');
+      const tags = [p.dialog && T('tagDialog'), p.music && T('tagMusic'), !p.audio_path && '📝 ' + T('textOnly')].filter(Boolean).map((t) => `<span class="tag">${VF.esc(t)}</span>`).join('');
       return `<div class="project" data-id="${p.id}">
         <div class="project-top"><b dir="auto">${VF.esc(p.title || '—')}</b>
           <span class="muted small"><bdi>${VF.fmtDur(p.duration)}</bdi> · <bdi>${VF.fmtSize(p.size)}</bdi> · <bdi>${new Date(p.created_at).toLocaleString(VF.state.ui, { dateStyle: 'short', timeStyle: 'short' })}</bdi></span></div>
         <div class="muted small" dir="auto">🔊 ${VF.esc(who)} ${tags}</div>
         <div class="project-actions">
-          <button class="btn secondary sm" data-act="play">▶ ${VF.esc(T('play'))}</button>
+          ${p.audio_path ? `<button class="btn secondary sm" data-act="play">▶ ${VF.esc(T('play'))}</button>
           <button class="btn primary sm" data-act="open">✏️ ${VF.esc(T('open'))}</button>
-          <button class="btn ghost sm" data-act="audio">⬇ ${VF.esc(String(p.ext || 'mp3').toUpperCase())}</button>
+          <button class="btn ghost sm" data-act="audio">⬇ ${VF.esc(String(p.ext || 'mp3').toUpperCase())}</button>`
+          : `<button class="btn primary sm" data-act="regen" title="${VF.esc(T('regenTip'))}">🔄 ${VF.esc(T('regenAudio'))}</button>
+          <button class="btn secondary sm" data-act="open">✏️ ${VF.esc(T('open'))}</button>`}
           <button class="btn ghost sm" data-act="srt">⬇ SRT</button>
           <button class="btn ghost sm danger" data-act="delete">${VF.esc(T('delete'))}</button>
         </div>
@@ -259,12 +269,12 @@
         if (error) throw error;
         const url = URL.createObjectURL(new Blob([VF.makeSrt(data.cues || [])], { type: 'text/plain' }));
         download(url, `${fileBase(p)}.srt`); setTimeout(() => URL.revokeObjectURL(url), 30000);
-      } else if (btn.dataset.act === 'open') {
+      } else if (btn.dataset.act === 'open' || btn.dataset.act === 'regen') {
         const { data, error } = await sb.from('projects').select('text, voice, settings').eq('id', p.id).single();
         if (error) throw error;
         pdlg.close();
         VF.loadProject({ text: data.text, voiceId: data.voice, settings: data.settings });
-        VF.toast(T('projectOpened'));
+        if (btn.dataset.act === 'regen') VF.regenerate(); else VF.toast(T('projectOpened'));
       } else if (btn.dataset.act === 'delete') {
         if (!confirm(T('deleteConfirm'))) return;
         await sb.storage.from(BUCKET).remove([p.audio_path]);

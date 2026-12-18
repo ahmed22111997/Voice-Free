@@ -785,7 +785,9 @@
       }
       renderResults();
       db.put(persistable(item)).catch(() => toast(T('storageFull')));
-      window.VFAccount?.save?.(item, { settings: currentSettings(), voiceId: state.voice });
+      // audio made again for a project saved without audio stays on this device (the project is already saved)
+      if (noCloudOnce) noCloudOnce = false;
+      else window.VFAccount?.save?.(item, { settings: currentSettings(), voiceId: state.voice });
       if ($('autoplay').checked) document.querySelector(`#res-${item.id} audio`)?.play().catch(() => {});
     } catch (err) {
       showError(err.message);
@@ -796,6 +798,8 @@
     }
   }
   $('generateBtn').onclick = generate;
+  let noCloudOnce = false;
+  const regenerate = () => { noCloudOnce = true; generate(); };
 
   // ---------- results + live transcript ----------
   function transcriptHtml(r) {
@@ -816,6 +820,7 @@
     box.innerHTML = hint + `<p class="muted small" style="margin:0 0 10px">💾 ${esc(T('historyNote'))}</p>` + state.results.map((r) => {
       const base = `voicefree-${String(r.voice).replace(/[^\p{L}\p{N}]+/gu, '-')}-${r.id}`;
       const cloud = r.cloud === 'saved' ? `<span class="tag cloud-tag">☁️ ${esc(T('savedCloud'))}</span>`
+        : r.cloud === 'savedText' ? `<span class="tag cloud-tag" title="${esc(T('savedTextTip'))}">☁️ ${esc(T('savedCloudText'))}</span>`
         : r.cloud === 'saving' ? `<span class="tag">⏳ ${esc(T('savingCloud'))}</span>`
         : r.cloud === 'error' ? `<span class="tag cloud-tag err" title="${esc(r.cloudErr || '')}">⚠️ ${esc(T('saveFailed'))}</span>` : '';
       const tags = [r.dialog && T('tagDialog'), r.music && T('tagMusic')].filter(Boolean).map((t) => `<span class="tag">${esc(t)}</span>`).join('') + cloud;
@@ -1088,7 +1093,7 @@
     $('app')?.scrollIntoView({ behavior: 'smooth' });
   }
   $('results').addEventListener('click', (e) => { if (e.target.closest('[data-login]')) window.VFAccount?.openLogin?.(); });
-  window.VF = { T, toast, track, esc, fmtDur, fmtSize, makeSrt, makeVtt, voiceById, loadProject, renderResults, state, persist: (item) => db.put(persistable(item)).catch(() => {}) };
+  window.VF = { T, toast, track, esc, fmtDur, fmtSize, makeSrt, makeVtt, voiceById, loadProject, regenerate, renderResults, state, persist: (item) => db.put(persistable(item)).catch(() => {}) };
   window.dispatchEvent(new Event('vf:ready'));
 
   $('year').textContent = new Date().getFullYear();
