@@ -24,7 +24,7 @@ const YEAR = new Date().getFullYear();
 // Accepts the bare code, the whole <meta> tag, or "google-site-verification=CODE".
 const metaCode = (v) => { const s = (v || '').trim(); const m = s.match(/content=["']([^"']+)["']/); return (m ? m[1] : s).replace(/^[\w.-]*verification=/i, '').replace(/[^\w-]/g, ''); };
 // The site owner's Google code (public by design); a Netlify variable overrides it
-const GOOGLE_VERIFY = metaCode(process.env.GOOGLE_SITE_VERIFICATION || 'UENtYMsJR48V8trjBfmJDWrdLYQqvrDCSjshx7OPP30');
+const GOOGLE_VERIFY = metaCode(process.env.GOOGLE_SITE_VERIFICATION || 'ONvKJaEHa7WWHmY9_8zMbam1UFYXV-65LOtImjHa_Aw');
 const BING_VERIFY = metaCode(process.env.BING_SITE_VERIFICATION);
 
 // i18n.js (Arabic + English) and i18n/<lang>.js are browser scripts that fill window.I18N
