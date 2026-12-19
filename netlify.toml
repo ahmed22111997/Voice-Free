@@ -8,6 +8,13 @@
   for = "/voices.json"
   [headers.values]
     Cache-Control = "public, max-age=86400"
+    Access-Control-Allow-Origin = "*"
+
+[[headers]]
+  for = "/api/v1/voices"
+  [headers.values]
+    Cache-Control = "public, max-age=86400"
+    Access-Control-Allow-Origin = "*"
 
 [[headers]]
   for = "/sw.js"
@@ -33,3 +40,9 @@
   to = "/:splat"
   status = 301
   force = true
+
+# Public API: the voices list needs no key
+[[redirects]]
+  from = "/api/v1/voices"
+  to = "/voices.json"
+  status = 200

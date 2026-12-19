@@ -128,6 +128,40 @@ export function synthesize({ text, voice, rate, pitch, volume }, timeoutMs = 900
   });
 }
 
+// Synthesis with retries, shared by the site (/api/tts) and the public API (/api/v1/tts).
+// The service sometimes drops a connection before sending audio; retry while time allows
+// (Netlify stops synchronous functions after 10 s). Some voices (e.g. ar-EG-ShakirNeural) also
+// fail on certain texts whenever rate/pitch/volume differ from the default: the same happens with
+// edge-tts. So the second attempt drops those settings and reports it (prosodyIgnored).
+export async function synthWithRetry({ text, voice, rate, pitch, volume }, budgetMs = 9000) {
+  const params = {
+    text, voice,
+    rate: signed(clamp(rate, -50, 100), '%'),
+    pitch: signed(clamp(pitch, -50, 50), 'Hz'),
+    volume: signed(clamp(volume, -50, 50), '%'),
+  };
+  const neutral = { ...params, rate: '+0%', pitch: '+0Hz', volume: '+0%' };
+  const custom = params.rate !== '+0%' || params.pitch !== '+0Hz' || params.volume !== '+0%';
+  const started = Date.now();
+  let lastErr;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const left = budgetMs - (Date.now() - started);
+    if (left < 2500) break;
+    const useNeutral = custom && attempt >= 2;
+    try {
+      const r = await synthesize(useNeutral ? neutral : params, left);
+      return { ...r, prosodyIgnored: useNeutral };
+    } catch (e) {
+      lastErr = e;
+      console.error(`tts attempt ${attempt}${useNeutral ? ' (default settings)' : ''} failed: ${e.message}`);
+      if (!e.retryable && !/ECONNRESET|socket hang up|EAI_AGAIN/.test(e.message)) break;
+      await new Promise((r) => setTimeout(r, 300 * attempt));
+    }
+  }
+  return { error: lastErr?.message || 'timed out' };
+}
+export const VOICE_RE = /^[A-Za-z]{2,3}-[A-Za-z0-9-]+Neural$/;
+
 // ---------- abuse protection ----------
 // 1) Only pages of this site may call the API (browsers always send Origin on a POST fetch).
 // 2) A per-IP limit kept in this function instance's memory (a best-effort first line;
@@ -161,37 +195,11 @@ export default async (req, context) => {
   const voice = String(body.voice || '');
   if (!text) return json({ detail: 'Text is empty' }, 400);
   if (text.length > MAX_CHARS) return json({ detail: `Text too long (max ${MAX_CHARS} per request)` }, 400);
-  if (!/^[A-Za-z]{2,3}-[A-Za-z0-9-]+Neural$/.test(voice)) return json({ detail: 'Invalid voice' }, 400);
+  if (!VOICE_RE.test(voice)) return json({ detail: 'Invalid voice' }, 400);
 
-  const params = {
-    text, voice,
-    rate: signed(clamp(body.rate, -50, 100), '%'),
-    pitch: signed(clamp(body.pitch, -50, 50), 'Hz'),
-    volume: signed(clamp(body.volume, -50, 50), '%'),
-  };
-  // The service sometimes drops a connection before sending audio; retry while time allows
-  // (Netlify stops synchronous functions after 10 s). Some voices (e.g. ar-EG-ShakirNeural) also
-  // fail on certain texts whenever rate/pitch/volume differ from the default: the same happens with
-  // edge-tts. So the second attempt drops those settings and tells the browser it did.
-  const neutral = { ...params, rate: '+0%', pitch: '+0Hz', volume: '+0%' };
-  const custom = params.rate !== '+0%' || params.pitch !== '+0Hz' || params.volume !== '+0%';
-  const started = Date.now();
-  let lastErr;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    const left = 9000 - (Date.now() - started);
-    if (left < 2500) break;
-    const useNeutral = custom && attempt >= 2;
-    try {
-      const r = await synthesize(useNeutral ? neutral : params, left);
-      return json({ audio: r.audio.toString('base64'), cues: r.cues, prosodyIgnored: useNeutral || undefined });
-    } catch (e) {
-      lastErr = e;
-      console.error(`tts attempt ${attempt}${useNeutral ? ' (default settings)' : ''} failed: ${e.message}`);
-      if (!e.retryable && !/ECONNRESET|socket hang up|EAI_AGAIN/.test(e.message)) break;
-      await new Promise((r) => setTimeout(r, 300 * attempt));
-    }
-  }
-  return json({ detail: `Synthesis failed: ${lastErr?.message || 'timed out'}` }, 502);
+  const r = await synthWithRetry({ text, voice, rate: body.rate, pitch: body.pitch, volume: body.volume });
+  if (r.error) return json({ detail: `Synthesis failed: ${r.error}` }, 502);
+  return json({ audio: r.audio.toString('base64'), cues: r.cues, prosodyIgnored: r.prosodyIgnored || undefined });
 };
 
 export const config = {

@@ -301,9 +301,62 @@
     $('setSince').textContent = new Date(acc.user.created_at).toLocaleDateString(VF.state.ui, { dateStyle: 'medium' });
     $('setUsageText').textContent = T('loading');
     if (!sdlg.open) sdlg.showModal();
+    $('apiNew').classList.add('hidden'); $('apiNewKey').textContent = ''; smsg('apiMsg');
     await loadProfile();
-    const { data } = await sb.from('projects').select('size');
+    const [{ data }] = await Promise.all([sb.from('projects').select('size'), refreshApi()]);
     renderUsage(data || [], $('setUsageText'), $('setUsageBar'));
+  };
+
+  // ---------- API keys ----------
+  async function refreshApi() {
+    const list = $('apiKeyList');
+    const today = new Date().toISOString().slice(0, 10); // the API counts days in UTC
+    const [keys, usage, plan] = await Promise.all([
+      sb.from('api_keys').select('id, name, prefix, created_at, last_used_at').order('created_at', { ascending: false }),
+      sb.from('api_usage').select('chars').eq('day', today).maybeSingle(),
+      sb.from('plans').select('api_chars_per_day').eq('id', acc.profile?.plan || 'free').maybeSingle(),
+    ]);
+    if (keys.error) { // the database part of the API is not installed yet
+      $('apiUsage').textContent = ''; list.innerHTML = '';
+      $('apiForm').classList.add('hidden'); smsg('apiMsg', T('apiNotSetUp'));
+      return;
+    }
+    $('apiForm').classList.remove('hidden');
+    const used = usage.data?.chars || 0, lim = plan.data?.api_chars_per_day;
+    const num = (n) => Number(n).toLocaleString(VF.state.ui);
+    $('apiUsage').textContent = lim ? fill(T('apiUsageToday'), { n: num(used), max: num(lim) }) : fill(T('apiUsageUnlimited'), { n: num(used) });
+    const date = (d) => new Date(d).toLocaleDateString(VF.state.ui, { dateStyle: 'medium' });
+    list.innerHTML = keys.data.length ? keys.data.map((k) => `<div class="api-key" data-id="${k.id}">
+        <div><b dir="auto">${VF.esc(k.name || 'API key')}</b> <code dir="ltr">${VF.esc(k.prefix)}…</code>
+          <span class="muted small">${VF.esc(T('created'))} <bdi>${date(k.created_at)}</bdi> · ${VF.esc(T('lastUsed'))} <bdi>${k.last_used_at ? date(k.last_used_at) : VF.esc(T('never'))}</bdi></span></div>
+        <button type="button" class="btn ghost sm danger" data-revoke="${k.id}">${VF.esc(T('apiKeyRevoke'))}</button></div>`).join('')
+      : `<div class="muted small">${VF.esc(T('apiNoKeys'))}</div>`;
+  }
+  $('apiForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $('apiCreate'); btn.disabled = true; smsg('apiMsg');
+    try {
+      const { data, error } = await sb.rpc('create_api_key', { p_name: $('apiName').value.trim() });
+      if (error) throw error;
+      $('apiNewKey').textContent = data; $('apiNew').classList.remove('hidden');
+      $('apiName').value = '';
+      await refreshApi();
+    } catch (err) {
+      smsg('apiMsg', /API_KEY_LIMIT/.test(err.message || '') ? T('apiKeyLimit') : /create_api_key/.test(err.message || '') ? T('apiNotSetUp') : errText(err));
+    } finally { btn.disabled = false; }
+  };
+  $('apiCopy').onclick = async () => {
+    const k = $('apiNewKey').textContent;
+    try { await navigator.clipboard.writeText(k); VF.toast(T('apiCopied')); }
+    catch { const r = document.createRange(); r.selectNodeContents($('apiNewKey')); getSelection().removeAllRanges(); getSelection().addRange(r); }
+  };
+  $('apiKeyList').onclick = async (e) => {
+    const btn = e.target.closest('[data-revoke]');
+    if (!btn || !confirm(T('apiKeyRevokeConfirm'))) return;
+    btn.disabled = true;
+    const { error } = await sb.from('api_keys').delete().eq('id', btn.dataset.revoke);
+    if (error) { smsg('apiMsg', errText(error)); btn.disabled = false; return; }
+    await refreshApi();
   };
   $('settingsBtn').onclick = acc.openSettings;
   $('setProjectsBtn').onclick = () => { sdlg.close(); acc.openProjects(); };

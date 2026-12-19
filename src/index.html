@@ -244,7 +244,7 @@
     <div class="wrap footer-in">
       <div class="brand"><img src="/logo.svg" alt="" width="24" height="24" /><span>Voice free</span></div>
       <p class="muted small" data-i18n="footerNote"></p>
-      <nav class="footer-links"><a href="{{PRIVACY_URL}}" data-i18n="privacyPolicy"></a><a href="{{TERMS_URL}}" data-i18n="termsOfUse"></a></nav>
+      <nav class="footer-links"><a href="{{PRIVACY_URL}}" data-i18n="privacyPolicy"></a><a href="{{TERMS_URL}}" data-i18n="termsOfUse"></a><a href="/developers/">API</a></nav>
       <nav class="footer-langs">{{LANG_LINKS}}</nav>
       <p class="muted small">© <span id="year">{{YEAR}}</span> Voice free</p>
     </div>
@@ -295,6 +295,21 @@
       <p class="auth-msg hidden" id="passMsg"></p>
       <button type="submit" class="btn primary sm" id="passSubmit" data-i18n="authSavePass"></button>
     </form>
+    <section class="set-block" id="apiBlock">
+      <h3>🔑 <span data-i18n="apiKeys"></span></h3>
+      <p class="muted small"><span data-i18n="apiKeysSub"></span> <a href="/developers/" target="_blank" rel="noopener" data-i18n="apiDocs"></a></p>
+      <div class="muted small" id="apiUsage"></div>
+      <div class="api-keys" id="apiKeyList"></div>
+      <div class="api-new hidden" id="apiNew">
+        <p class="small" data-i18n="apiKeyNew"></p>
+        <div class="api-new-row"><code id="apiNewKey" dir="ltr"></code><button type="button" class="btn secondary sm" id="apiCopy" data-i18n="apiCopy"></button></div>
+      </div>
+      <form class="api-add" id="apiForm" novalidate>
+        <input type="text" id="apiName" maxlength="60" dir="auto" data-i18n-ph="apiKeyName" />
+        <button type="submit" class="btn primary sm" id="apiCreate" data-i18n="apiKeyCreate"></button>
+      </form>
+      <p class="auth-msg hidden" id="apiMsg"></p>
+    </section>
     <form class="set-block danger-zone auth-form" id="deleteForm" novalidate>
       <h3 data-i18n="deleteAccount"></h3>
       <p class="muted small" data-i18n="deleteAccountWarn"></p>
