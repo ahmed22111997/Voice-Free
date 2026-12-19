@@ -20,10 +20,19 @@ const json = (body, status = 200, extra = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS, ...extra } });
 const fail = (status, code, message, extra) => json({ error: { code, message } }, status, extra);
 
+// The key from "Authorization: Bearer vf_..." or "X-API-Key: vf_...".
+// Tolerates stray quotes or spaces (common when the key is read from a file).
+// Returns { key }, { missing: true } or { malformed: true }.
 function apiKey(req) {
-  const auth = req.headers.get('authorization') || '';
-  const k = (auth.match(/^Bearer\s+(\S+)$/i)?.[1] || req.headers.get('x-api-key') || '').trim();
-  return /^vf_[0-9a-f]{64}$/.test(k) ? k : null;
+  const auth = (req.headers.get('authorization') || '').trim();
+  const raw = auth ? auth.replace(/^Bearer\s+/i, '') : req.headers.get('x-api-key') || '';
+  const k = raw.replace(/["'\s]/g, '');
+  if (!k) return { missing: true };
+  return /^vf_[0-9a-f]{64}$/.test(k) ? { key: k } : { malformed: true };
+}
+function keyProblem(k) {
+  if (k.missing) return fail(401, 'missing_api_key', 'Send your API key as "Authorization: Bearer vf_...".');
+  return fail(401, 'invalid_api_key', 'The API key is malformed: it should be "vf_" followed by 64 characters 0-9 and a-f. Copy it again from Account settings.');
 }
 
 // Calls a Supabase database function; returns { data } or { code, hint }
@@ -75,8 +84,9 @@ export default async (req) => {
 
   if (path === '/api/v1/usage') {
     if (req.method !== 'GET') return fail(405, 'method_not_allowed', 'Use GET.');
-    const key = apiKey(req);
-    if (!key) return fail(401, 'missing_api_key', 'Send your API key as "Authorization: Bearer vf_...".');
+    const k = apiKey(req);
+    if (!k.key) return keyProblem(k);
+    const key = k.key;
     const r = await rpc('api_info', { p_key: key });
     if (!r.data) return keyError(r.code, r.hint);
     return json({ ...r.data, resets_in_seconds: secondsToMidnightUtc() }, 200, usageHeaders(r.data));
@@ -84,8 +94,9 @@ export default async (req) => {
 
   if (path !== '/api/v1/tts') return fail(404, 'not_found', 'Unknown endpoint. See https://voice-free.netlify.app/developers/');
   if (req.method !== 'POST') return fail(405, 'method_not_allowed', 'Use POST.');
-  const key = apiKey(req);
-  if (!key) return fail(401, 'missing_api_key', 'Send your API key as "Authorization: Bearer vf_...".');
+  const k = apiKey(req);
+  if (!k.key) return keyProblem(k);
+  const key = k.key;
   let body;
   try { body = await req.json(); } catch { return fail(400, 'invalid_json', 'The body must be JSON.'); }
   const text = String(body?.text ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ' ').trim();
